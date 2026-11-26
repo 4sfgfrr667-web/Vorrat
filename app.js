@@ -1,0 +1,1375 @@
+'use strict';
+/* =====================================================================
+   Vorrat & Einkauf — Vorrat, Haltbarkeit, Rezepte und Einkaufsliste
+   Reines HTML/CSS/JS, keine Build-Tools. Daten: localStorage + GitHub.
+   ===================================================================== */
+
+// ---------------------------------------------------------------- Helpers
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const now = () => Date.now();
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s || '').trim().toLowerCase();
+const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => ymd(new Date());
+const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + Math.round(n)); return ymd(d); };
+const daysBetween = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
+const fmtDate = s => parseYmd(s).toLocaleDateString('de-AT', { day: 'numeric', month: 'short', year: parseYmd(s).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+
+// ---------------------------------------------------------------- Einheiten
+const UNITS = ['Stk', 'g', 'kg', 'ml', 'l', 'Pkg', 'Dose', 'Becher', 'Glas', 'Flasche', 'Bund', 'EL', 'TL'];
+const UNIT_BASE = { g: ['g', 1], kg: ['g', 1000], ml: ['ml', 1], l: ['ml', 1000] };
+const UNIT_ALIASES = { stk: 'Stk', stück: 'Stk', st: 'Stk', g: 'g', gr: 'g', kg: 'kg', ml: 'ml', l: 'l', liter: 'l', pkg: 'Pkg', packung: 'Pkg', pck: 'Pkg', dose: 'Dose', dosen: 'Dose', becher: 'Becher', glas: 'Glas', gläser: 'Glas', flasche: 'Flasche', flaschen: 'Flasche', fl: 'Flasche', bund: 'Bund', el: 'EL', tl: 'TL' };
+const baseOf = u => (UNIT_BASE[u] ? UNIT_BASE[u][0] : u);
+const toBase = (q, u) => (UNIT_BASE[u] ? q * UNIT_BASE[u][1] : q);
+const fromBase = (v, u) => (UNIT_BASE[u] ? v / UNIT_BASE[u][1] : v);
+const COUNT_UNITS = ['Stk', 'Pkg', 'Dose', 'Becher', 'Glas', 'Flasche', 'Bund'];
+const compatible = (a, b) => baseOf(a) === baseOf(b);
+function fmtQty(q, u) {
+  let v = q, unit = u;
+  if (u === 'g' && q >= 1000) { v = q / 1000; unit = 'kg'; }
+  if (u === 'ml' && q >= 1000) { v = q / 1000; unit = 'l'; }
+  if (u === 'kg' && q < 1) { v = q * 1000; unit = 'g'; }
+  if (u === 'l' && q < 1) { v = q * 1000; unit = 'ml'; }
+  return `${round(v).toLocaleString('de-AT')} ${unit}`;
+}
+
+// ---------------------------------------------------------------- Standard-Daten
+const DEFAULT_CATEGORIES = [
+  { id: 'cat-frisch', name: 'Leicht verderblich', emoji: '🥛', shelfDays: 5, openedDays: 3, order: 1 },
+  { id: 'cat-obst', name: 'Obst & Gemüse', emoji: '🥦', shelfDays: 7, openedDays: 2, order: 2 },
+  { id: 'cat-fleisch', name: 'Fleisch & Fisch', emoji: '🥩', shelfDays: 3, openedDays: 1, order: 3 },
+  { id: 'cat-milch', name: 'Milchprodukte & Käse', emoji: '🧀', shelfDays: 14, openedDays: 5, order: 4 },
+  { id: 'cat-brot', name: 'Brot & Backwaren', emoji: '🥖', shelfDays: 4, openedDays: 4, order: 5 },
+  { id: 'cat-konserve', name: 'Konserven', emoji: '🥫', shelfDays: 540, openedDays: 5, order: 6 },
+  { id: 'cat-trocken', name: 'Trockenwaren & Nudeln', emoji: '🍝', shelfDays: 365, openedDays: 90, order: 7 },
+  { id: 'cat-tk', name: 'Tiefkühl', emoji: '🧊', shelfDays: 120, openedDays: 2, order: 8 },
+  { id: 'cat-gewuerz', name: 'Gewürze & Saucen', emoji: '🧂', shelfDays: 365, openedDays: 60, order: 9 },
+  { id: 'cat-getraenk', name: 'Getränke', emoji: '🧃', shelfDays: 180, openedDays: 4, order: 10 },
+  { id: 'cat-haushalt', name: 'Haushalt & Drogerie', emoji: '🧻', shelfDays: 3650, openedDays: 3650, order: 11 },
+  { id: 'cat-sonst', name: 'Sonstiges', emoji: '📦', shelfDays: 30, openedDays: 7, order: 12 },
+];
+
+// Kategorie anhand des Namens raten (für schnelles Hinzufügen)
+const CAT_GUESS = [
+  ['cat-frisch', /milch|sahne|schlag|joghurt|quark|topfen|eier?\b|ei$|hefe|salat|rucola|sprossen|kräuter|petersilie|basilikum|schnittlauch|beeren|erdbeer/],
+  ['cat-milch', /käse|gouda|feta|mozzarella|parmesan|butter|crème|creme|schmand|frischkäse|mascarpone|ricotta/],
+  ['cat-fleisch', /fleisch|hack|huhn|hühner|hähnchen|pute|rind|schwein|speck|schinken|wurst|salami|fisch|lachs|thunfisch frisch|garnele|shrimp/],
+  ['cat-tk', /tiefkühl|tk[- ]|gefroren|eis\b|pommes|erbsen tk|spinat tk/],
+  ['cat-konserve', /dose|bohnen|kidney|mais|kichererbsen|linsen dose|thunfisch|kokosmilch|passiert|tomatenmark|pelati|konserve|ananas/],
+  ['cat-obst', /apfel|äpfel|banane|birne|orange|zitrone|limette|tomate|gurke|paprika|zwiebel|knoblauch|kartoffel|karotte|möhre|zucchini|aubergine|brokkoli|kohl|lauch|pilz|champignon|avocado|ingwer|spinat|obst|gemüse|trauben|mango|chili/],
+  ['cat-brot', /brot|semmel|brötchen|toast|tortilla|wrap|baguette|croissant|kuchen|fladen/],
+  ['cat-trocken', /nudel|pasta|spaghetti|penne|reis|mehl|zucker|haferflocken|müsli|linsen|couscous|bulgur|quinoa|grieß|backpulver|nüsse|mandeln/],
+  ['cat-gewuerz', /salz|pfeffer|gewürz|paprikapulver|curry|senf|ketchup|mayo|soja|essig|öl\b|olivenöl|brühe|sauce|soße|honig|marmelade|pesto/],
+  ['cat-getraenk', /saft|wasser|bier|wein|cola|limo|kaffee|tee\b|sirup/],
+  ['cat-haushalt', /klopapier|toilettenpapier|spülmittel|waschmittel|seife|shampoo|zahnpasta|müllbeutel|küchenrolle|schwamm/],
+];
+const guessCat = name => { const n = norm(name); for (const [id, re] of CAT_GUESS) if (re.test(n)) return id; return 'cat-sonst'; };
+const guessUnit = (name, catId) => {
+  const n = norm(name);
+  if (/milch|saft|wasser|öl|sahne/.test(n)) return 'l';
+  if (/hack|fleisch|käse|mehl|reis|nudel|spaghetti|zucker|butter/.test(n)) return 'g';
+  if (catId === 'cat-konserve') return 'Dose';
+  return 'Stk';
+};
+
+const HH_PRODUCTS = [['p-klopapier', 'Klopapier', 'Pkg'], ['p-kuechenrolle', 'Küchenrolle', 'Pkg'], ['p-spuelmittel', 'Spülmittel', 'Flasche'], ['p-waschmittel', 'Waschmittel', 'Pkg'], ['p-muellbeutel', 'Müllbeutel', 'Pkg']];
+function seedData(name = 'Zuhause') {
+  const t = now(), d = today();
+  const P = (id, name, categoryId, unit, extra = {}) => ({ id, name, categoryId, unit, updatedAt: t, ...extra });
+  const products = [
+    P('p-bohnen', 'Kidneybohnen', 'cat-konserve', 'Dose'),
+    P('p-creme', 'Crème fraîche', 'cat-milch', 'Becher', { shelfDays: 12, openedDays: 4 }),
+    P('p-tortilla', 'Tortillas', 'cat-brot', 'Stk', { shelfDays: 30, openedDays: 5 }),
+    P('p-hack', 'Faschiertes', 'cat-fleisch', 'g', { shelfDays: 2 }),
+    P('p-reis', 'Reis', 'cat-trocken', 'g'),
+    P('p-paprika', 'Paprika', 'cat-obst', 'Stk'),
+    P('p-zwiebel', 'Zwiebeln', 'cat-obst', 'Stk', { shelfDays: 30 }),
+    P('p-mais', 'Mais', 'cat-konserve', 'Dose'),
+    P('p-kaese', 'Geriebener Käse', 'cat-milch', 'g', { shelfDays: 21, openedDays: 5 }),
+    P('p-tomaten', 'Passierte Tomaten', 'cat-konserve', 'Pkg', { shelfDays: 365, openedDays: 4 }),
+    P('p-spaghetti', 'Spaghetti', 'cat-trocken', 'g'),
+    P('p-knoblauch', 'Knoblauch', 'cat-obst', 'Stk', { shelfDays: 30 }),
+    P('p-kokos', 'Kokosmilch', 'cat-konserve', 'Dose'),
+    P('p-curry', 'Currypaste', 'cat-gewuerz', 'EL', { openedDays: 30 }),
+    P('p-zucchini', 'Zucchini', 'cat-obst', 'Stk'),
+    ...HH_PRODUCTS.map(([id, name, unit]) => P(id, name, 'cat-haushalt', unit)),
+  ];
+  const I = (productId, qty, unit, addedAgo, expiresIn, extra = {}) => ({ id: uid(), productId, qty, unit, addedAt: addDays(d, -addedAgo), expiresAt: addDays(d, expiresIn), opened: false, updatedAt: t, ...extra });
+  const pantry = [
+    I('p-bohnen', 1, 'Dose', 40, 420),
+    I('p-creme', 1, 'Becher', 10, 2),
+    I('p-reis', 500, 'g', 30, 300),
+    I('p-spaghetti', 500, 'g', 12, 340),
+    I('p-zwiebel', 3, 'Stk', 6, 20),
+    I('p-paprika', 1, 'Stk', 6, 1),
+    I('p-klopapier', 1, 'Pkg', 20, 3650),
+    I('p-spuelmittel', 1, 'Flasche', 30, 3650),
+    I('p-kaese', 150, 'g', 8, 3, { opened: true, openedAt: addDays(d, -2), sealedExpiresAt: addDays(d, 13) }),
+  ];
+  const R = (id, name, emoji, servings, ings, notes = '') => ({ id, name, emoji, servings, notes, updatedAt: t, ingredients: ings.map(([productId, qty, unit]) => ({ productId, qty, unit })) });
+  const recipes = [
+    R('r-burrito', 'Burritos', '🌯', 2, [['p-tortilla', 4, 'Stk'], ['p-bohnen', 1, 'Dose'], ['p-creme', 1, 'Becher'], ['p-hack', 250, 'g'], ['p-reis', 100, 'g'], ['p-paprika', 1, 'Stk'], ['p-zwiebel', 1, 'Stk'], ['p-mais', 0.5, 'Dose'], ['p-kaese', 75, 'g']],
+      'Reis kochen. Zwiebel, Paprika und Faschiertes anbraten, Bohnen und Mais dazu, würzen. Tortillas mit Reis, Füllung, Crème fraîche und Käse füllen, einrollen.'),
+    R('r-chili', 'Chili con Carne', '🌶️', 4, [['p-hack', 500, 'g'], ['p-bohnen', 2, 'Dose'], ['p-mais', 1, 'Dose'], ['p-tomaten', 1, 'Pkg'], ['p-zwiebel', 2, 'Stk'], ['p-knoblauch', 2, 'Stk'], ['p-paprika', 1, 'Stk'], ['p-reis', 250, 'g'], ['p-creme', 1, 'Becher']]),
+    R('r-pomodoro', 'Spaghetti Pomodoro', '🍝', 2, [['p-spaghetti', 250, 'g'], ['p-tomaten', 1, 'Pkg'], ['p-knoblauch', 1, 'Stk'], ['p-zwiebel', 1, 'Stk'], ['p-kaese', 40, 'g']]),
+    R('r-curry', 'Gemüsecurry', '🍛', 3, [['p-kokos', 1, 'Dose'], ['p-curry', 2, 'EL'], ['p-zucchini', 1, 'Stk'], ['p-paprika', 2, 'Stk'], ['p-zwiebel', 1, 'Stk'], ['p-reis', 200, 'g']]),
+  ];
+  return {
+    version: 1, name, metaUpdatedAt: t, settings: { warnDays: 2 },
+    categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: t })),
+    products, pantry, recipes, shopping: [], deleted: {},
+  };
+}
+function emptyData(name) {
+  const t = now();
+  return { version: 1, name, metaUpdatedAt: t, settings: { warnDays: 2 }, categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: t })), products: [], pantry: [], recipes: [], shopping: [], deleted: {} };
+}
+
+// ---------------------------------------------------------------- Speicher
+const COLLECTIONS = ['categories', 'products', 'pantry', 'recipes', 'shopping'];
+const CFG_KEY = 'vorrat.config';
+const HH_KEY = id => `vorrat.hh.${id}`;
+
+let config = loadConfig();
+let data = null; // aktiver Haushalt
+
+function loadConfig() {
+  try { const c = JSON.parse(localStorage.getItem(CFG_KEY)); if (c && c.households) return c; } catch (e) { }
+  return { households: [], active: null, github: { owner: '', repo: '', branch: 'main', dir: 'haushalte', token: '' }, notify: false, lastNotified: null };
+}
+function saveConfig() { localStorage.setItem(CFG_KEY, JSON.stringify(config)); }
+function loadHH(id) { try { return JSON.parse(localStorage.getItem(HH_KEY(id))); } catch (e) { return null; } }
+function saveHH(id, d) { localStorage.setItem(HH_KEY(id), JSON.stringify(d)); }
+
+function ensureHousehold() {
+  if (!config.households.length) {
+    const id = 'zuhause-' + Math.random().toString(36).slice(2, 7);
+    config.households.push({ id, name: 'Zuhause' });
+    config.active = id;
+    saveHH(id, seedData('Zuhause'));
+    saveConfig();
+  }
+  if (!config.households.find(h => h.id === config.active)) config.active = config.households[0].id;
+  data = loadHH(config.active) || seedData();
+  migrate(data);
+}
+function migrate(d) {
+  for (const c of COLLECTIONS) d[c] = d[c] || [];
+  d.deleted = d.deleted || {};
+  d.settings = d.settings || { warnDays: 2 };
+  if (!d.categories.length) d.categories = DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: now() }));
+  // ältere Beispieldaten um Haushaltssachen ergänzen
+  if (!d.hhSeeded && d.products.some(p => p.id === 'p-bohnen') && !d.products.some(p => p.categoryId === 'cat-haushalt')) {
+    for (const [id, name, unit] of HH_PRODUCTS) d.products.push({ id, name, categoryId: 'cat-haushalt', unit, updatedAt: now() });
+    d.pantry.push({ id: uid(), productId: 'p-klopapier', qty: 1, unit: 'Pkg', addedAt: today(), expiresAt: addDays(today(), 3650), opened: false, updatedAt: now() });
+  }
+  d.hhSeeded = true;
+}
+
+/** Nach jeder Änderung aufrufen: speichert, rendert, stößt Sync an */
+function commit(...records) {
+  const t = now();
+  for (const r of records) if (r) r.updatedAt = t;
+  saveHH(config.active, data);
+  const h = config.households.find(h => h.id === config.active);
+  if (h && h.name !== data.name) { h.name = data.name; saveConfig(); }
+  render();
+  Sync.schedule();
+}
+function removeRec(col, id) {
+  data[col] = data[col].filter(r => r.id !== id);
+  data.deleted[id] = now();
+}
+
+// ---------------------------------------------------------------- Zusammenführen (Sync-Konflikte)
+function mergeData(a, b) {
+  const out = { ...a };
+  out.deleted = { ...(a.deleted || {}) };
+  for (const [k, v] of Object.entries(b.deleted || {})) out.deleted[k] = Math.max(out.deleted[k] || 0, v);
+  for (const col of COLLECTIONS) {
+    const map = new Map();
+    for (const r of a[col] || []) map.set(r.id, r);
+    for (const r of b[col] || []) { const ex = map.get(r.id); if (!ex || (r.updatedAt || 0) > (ex.updatedAt || 0)) map.set(r.id, r); }
+    out[col] = [...map.values()].filter(r => !(out.deleted[r.id] && out.deleted[r.id] >= (r.updatedAt || 0)));
+  }
+  if ((b.metaUpdatedAt || 0) > (a.metaUpdatedAt || 0)) { out.name = b.name; out.settings = b.settings; out.metaUpdatedAt = b.metaUpdatedAt; }
+  // alte Lösch-Markierungen (> 90 Tage) aufräumen
+  const cutoff = now() - 90 * 86400000;
+  for (const [k, v] of Object.entries(out.deleted)) if (v < cutoff) delete out.deleted[k];
+  return out;
+}
+function canonical(d) {
+  const o = { name: d.name, metaUpdatedAt: d.metaUpdatedAt, settings: d.settings, deleted: Object.fromEntries(Object.entries(d.deleted || {}).sort()) };
+  for (const c of COLLECTIONS) o[c] = [...(d[c] || [])].sort((x, y) => (x.id < y.id ? -1 : 1));
+  return JSON.stringify(o);
+}
+
+// ---------------------------------------------------------------- GitHub-Sync
+const b64enc = s => btoa(unescape(encodeURIComponent(s)));
+const b64dec = s => decodeURIComponent(escape(atob(s.replace(/\s/g, ''))));
+
+const Sync = {
+  state: 'off', msg: '', timer: null, running: null, lastOk: null,
+  get cfg() { return config.github || {}; },
+  configured() { const g = this.cfg; return !!(g.token && g.owner && g.repo); },
+  path(id) { return `${(this.cfg.dir || 'haushalte').replace(/^\/|\/$/g, '')}/${id}.json`; },
+  url(path) { const g = this.cfg; return `https://api.github.com/repos/${encodeURIComponent(g.owner)}/${encodeURIComponent(g.repo)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`; },
+  async req(method, path, body) {
+    const g = this.cfg;
+    const u = this.url(path) + (method === 'GET' ? `?ref=${encodeURIComponent(g.branch || 'main')}&_=${now()}` : '');
+    const res = await fetch(u, {
+      method, cache: 'no-store',
+      headers: { Authorization: `Bearer ${g.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return res;
+  },
+  async pull(id) {
+    const res = await this.req('GET', this.path(id));
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(await errText(res));
+    const j = await res.json();
+    return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
+  },
+  async push(id, d, sha) {
+    const body = { message: `${d.name}: Update ${new Date().toLocaleString('de-AT')}`, content: b64enc(JSON.stringify(d, null, 1)), branch: this.cfg.branch || 'main' };
+    if (sha) body.sha = sha;
+    const res = await this.req('PUT', this.path(id), body);
+    if (res.status === 409 || res.status === 422) { const e = new Error('conflict'); e.conflict = true; throw e; }
+    if (!res.ok) throw new Error(await errText(res));
+    return (await res.json()).content.sha;
+  },
+  async syncOne(id, attempt = 0) {
+    const local = id === config.active ? data : (loadHH(id) || emptyData('Haushalt'));
+    const remote = await this.pull(id);
+    const merged = remote ? mergeData(local, remote.data) : local;
+    migrate(merged);
+    if (id === config.active) {
+      // Änderungen, die während des Ladens gemacht wurden, nicht verlieren
+      data = mergeData(data, merged);
+      saveHH(id, data);
+    } else saveHH(id, merged);
+    const h = config.households.find(h => h.id === id); if (h) h.name = merged.name;
+    const current = id === config.active ? data : merged;
+    if (!remote || canonical(current) !== canonical(remote.data)) {
+      try { await this.push(id, current, remote && remote.sha); }
+      catch (e) { if (e.conflict && attempt < 3) return this.syncOne(id, attempt + 1); throw e; }
+    }
+  },
+  async run(all = false) {
+    if (!this.configured()) { this.set('off'); return; }
+    if (!navigator.onLine) { this.set('error', 'offline'); return; }
+    if (this.running) { this.again = true; return this.running; }
+    this.set('syncing');
+    this.running = (async () => {
+      try {
+        const ids = all ? config.households.map(h => h.id) : [config.active];
+        for (const id of ids) await this.syncOne(id);
+        saveConfig();
+        this.lastOk = new Date();
+        this.set('ok');
+        render();
+      } catch (e) {
+        console.error(e);
+        this.set('error', e.message);
+      } finally {
+        this.running = null;
+        if (this.again) { this.again = false; this.schedule(300); }
+      }
+    })();
+    return this.running;
+  },
+  schedule(ms = 1500) {
+    if (!this.configured()) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.run(), ms);
+  },
+  async discover() {
+    const dir = (this.cfg.dir || 'haushalte').replace(/^\/|\/$/g, '');
+    const res = await this.req('GET', dir);
+    if (res.status === 404) return 0;
+    if (!res.ok) throw new Error(await errText(res));
+    const list = await res.json();
+    let added = 0;
+    for (const f of Array.isArray(list) ? list : []) {
+      if (!f.name.endsWith('.json')) continue;
+      const id = f.name.slice(0, -5);
+      if (config.households.find(h => h.id === id)) continue;
+      const r = await this.pull(id);
+      if (!r) continue;
+      migrate(r.data);
+      saveHH(id, r.data);
+      config.households.push({ id, name: r.data.name || id });
+      added++;
+    }
+    saveConfig();
+    return added;
+  },
+  async test() {
+    const g = this.cfg;
+    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(g.owner)}/${encodeURIComponent(g.repo)}`, { headers: { Authorization: `Bearer ${g.token}`, Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    if (!res.ok) throw new Error(await errText(res));
+    const j = await res.json();
+    if (j.permissions && !j.permissions.push) throw new Error('Token hat keine Schreibrechte auf das Repo.');
+    return j;
+  },
+  set(state, msg = '') {
+    this.state = state; this.msg = msg;
+    const btn = $('#sync-btn'); if (!btn) return;
+    btn.dataset.state = state;
+    $('#sync-label').textContent = { off: 'nur lokal', syncing: 'sync…', ok: 'synchron', error: msg === 'offline' ? 'offline' : 'Sync-Fehler' }[state];
+    btn.title = msg || '';
+  },
+};
+async function errText(res) {
+  let m = `HTTP ${res.status}`;
+  try { const j = await res.json(); if (j.message) m += ': ' + j.message; } catch (e) { }
+  if (res.status === 401) m = 'Token ungültig oder abgelaufen (401).';
+  if (res.status === 404) m = 'Repo nicht gefunden – Name richtig? Hat der Token Zugriff? (404)';
+  if (res.status === 403) m = 'Kein Zugriff (403) – Token-Rechte prüfen: Contents = Read and write.';
+  return m;
+}
+
+// ---------------------------------------------------------------- Domänen-Logik
+const cat = id => data.categories.find(c => c.id === id) || data.categories.find(c => c.id === 'cat-sonst') || { name: 'Sonstiges', emoji: '📦', shelfDays: 30, openedDays: 5 };
+const prod = id => data.products.find(p => p.id === id);
+const prodByName = name => data.products.find(p => norm(p.name) === norm(name));
+const shelfDays = p => p.shelfDays ?? cat(p.categoryId).shelfDays ?? 7;
+const openedDays = p => p.openedDays ?? cat(p.categoryId).openedDays ?? 5;
+const sortedCats = () => [...data.categories].sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
+const warnDays = () => data.settings?.warnDays ?? 2;
+
+function ensureProduct(name, categoryId, unit) {
+  let p = prodByName(name);
+  if (p) return p;
+  const catId = categoryId || guessCat(name);
+  p = { id: uid(), name: name.trim(), categoryId: catId, unit: unit || guessUnit(name, catId), updatedAt: now() };
+  data.products.push(p);
+  return p;
+}
+
+function daysLeft(item) { return daysBetween(today(), item.expiresAt); }
+function level(dl) { if (dl < 0) return 'expired'; if (dl <= warnDays()) return 'danger'; if (dl <= 5) return 'warn'; return 'ok'; }
+function daysLabel(dl) {
+  if (dl < 0) return { big: '!', small: dl === -1 ? 'seit gestern' : `seit ${-dl} T.` };
+  if (dl === 0) return { big: 'heute', small: 'läuft ab' };
+  if (dl === 1) return { big: '1', small: 'Tag' };
+  if (dl <= 60) return { big: String(dl), small: 'Tage' };
+  if (dl < 730) return { big: String(Math.round(dl / 30)), small: 'Monate' };
+  return { big: String(Math.round(dl / 365)), small: 'Jahre' };
+}
+function freshPct(item) {
+  const start = item.opened && item.openedAt ? item.openedAt : item.addedAt;
+  const total = Math.max(1, daysBetween(start, item.expiresAt));
+  return Math.max(0, Math.min(100, (daysLeft(item) / total) * 100));
+}
+const isHH = i => prod(i.productId)?.categoryId === 'cat-haushalt';
+const urgentItems = () => data.pantry.filter(i => !isHH(i) && daysLeft(i) <= warnDays()).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+
+function newPantryItem(productId, qty, unit, expiresAt) {
+  const p = prod(productId);
+  return { id: uid(), productId, qty, unit: unit || p.unit, addedAt: today(), expiresAt: expiresAt || addDays(today(), shelfDays(p)), opened: false, updatedAt: now() };
+}
+function setOpened(item, opened) {
+  const p = prod(item.productId);
+  if (opened && !item.opened) {
+    item.opened = true; item.openedAt = today(); item.sealedExpiresAt = item.expiresAt;
+    const e = addDays(today(), openedDays(p));
+    if (e < item.expiresAt) item.expiresAt = e;
+  } else if (!opened && item.opened) {
+    item.opened = false;
+    if (item.sealedExpiresAt) item.expiresAt = item.sealedExpiresAt;
+    delete item.openedAt; delete item.sealedExpiresAt;
+  }
+}
+
+/** Wie viel von einem Produkt ist daheim (in Einheit `unit`)? */
+function haveQty(productId, unit) {
+  let qty = 0, other = [];
+  for (const i of data.pantry.filter(i => i.productId === productId)) {
+    if (compatible(i.unit, unit)) qty += fromBase(toBase(i.qty, i.unit), unit);
+    else other.push(fmtQty(i.qty, i.unit));
+  }
+  return { qty: round(qty, 3), other };
+}
+function mostUrgent(productId) {
+  const items = data.pantry.filter(i => i.productId === productId);
+  if (!items.length) return null;
+  return items.reduce((a, b) => (a.expiresAt < b.expiresAt ? a : b));
+}
+
+/** Rezeptvorschläge: Zutaten, die bald ablaufen, zählen mehr */
+function urgencyWeight(dl) { if (dl < 0) return 3; if (dl <= warnDays()) return 6; if (dl <= 5) return 4; if (dl <= 14) return 2; return 1; }
+function scoreRecipe(r) {
+  const uses = [];
+  let score = 0;
+  for (const ing of r.ingredients) {
+    const it = mostUrgent(ing.productId);
+    if (!it) continue;
+    const dl = daysLeft(it);
+    const w = urgencyWeight(dl);
+    score += w;
+    uses.push({ productId: ing.productId, dl, w });
+  }
+  const coverage = r.ingredients.length ? uses.length / r.ingredients.length : 0;
+  score += coverage * 2;
+  uses.sort((a, b) => a.dl - b.dl);
+  const urgent = uses.some(u => u.dl <= 5);
+  return { score: round(score, 1), uses, coverage, urgent, suggested: urgent || uses.length >= 2 };
+}
+const suggestions = () => data.recipes.map(r => ({ r, s: scoreRecipe(r) })).filter(x => x.s.suggested).sort((a, b) => b.s.score - a.s.score);
+
+/** Bedarf für Rezept × Faktor, abzüglich Vorrat und was schon auf der Liste steht */
+function recipeNeeds(r, factor) {
+  return r.ingredients.map(ing => {
+    const p = prod(ing.productId);
+    const need = round(ing.qty * factor, 3);
+    const have = haveQty(ing.productId, ing.unit);
+    const onList = data.shopping.filter(s => !s.checked && s.productId === ing.productId && compatible(s.unit, ing.unit))
+      .reduce((a, s) => a + fromBase(toBase(s.qty, s.unit), ing.unit), 0);
+    let buy = Math.max(0, round(need - have.qty - onList, 3));
+    if (COUNT_UNITS.includes(ing.unit) && buy > 0) buy = Math.ceil(buy - 0.001); // keine halben Dosen kaufen
+    return { ing, p, need, have, onList: round(onList, 3), buy };
+  }).filter(x => x.p);
+}
+function addToShopping(productId, qty, unit, recipeId) {
+  const ex = data.shopping.find(s => !s.checked && s.productId === productId && compatible(s.unit, unit));
+  if (ex) {
+    ex.qty = round(ex.qty + fromBase(toBase(qty, unit), ex.unit), 3);
+    if (recipeId) ex.recipeIds = [...new Set([...(ex.recipeIds || []), recipeId])];
+    ex.updatedAt = now();
+    return ex;
+  }
+  const s = { id: uid(), productId, qty, unit, checked: false, recipeIds: recipeId ? [recipeId] : [], createdAt: now(), updatedAt: now() };
+  data.shopping.push(s);
+  return s;
+}
+/** Gekocht: Mengen aus dem Vorrat abziehen, das am frühesten Ablaufende zuerst */
+function consumeRecipe(r, factor) {
+  const log = [];
+  for (const ing of r.ingredients) {
+    let left = ing.qty * factor;
+    const items = data.pantry.filter(i => i.productId === ing.productId && compatible(i.unit, ing.unit)).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+    for (const it of items) {
+      if (left <= 0) break;
+      const avail = fromBase(toBase(it.qty, it.unit), ing.unit);
+      const take = Math.min(avail, left);
+      left -= take;
+      const rest = round(avail - take, 3);
+      if (rest <= 0.0001) removeRec('pantry', it.id);
+      else { it.qty = round(fromBase(toBase(rest, ing.unit), it.unit), 3); if (!it.opened && it.unit !== 'Stk') setOpened(it, true); it.updatedAt = now(); }
+    }
+    if (left < ing.qty * factor) log.push(prod(ing.productId)?.name);
+  }
+  return log;
+}
+
+// Schnelleingabe: "2 l Milch", "Milch 2l", "3x Paprika"
+function parseQuick(str) {
+  let s = str.trim(), qty = null, unit = null;
+  const u = Object.keys(UNIT_ALIASES).sort((a, b) => b.length - a.length).join('|');
+  let m = s.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(?:x\\s*)?(${u})?\\.?\\s+(.+)$`, 'i'));
+  if (m) { qty = num(m[1]); unit = m[2] ? UNIT_ALIASES[m[2].toLowerCase()] : null; s = m[3]; }
+  else {
+    m = s.match(new RegExp(`^(.+?)\\s+(\\d+(?:[.,]\\d+)?)\\s*(${u})?\\.?$`, 'i'));
+    if (m) { s = m[1]; qty = num(m[2]); unit = m[3] ? UNIT_ALIASES[m[3].toLowerCase()] : null; }
+  }
+  return { name: s.trim(), qty, unit };
+}
+
+// ---------------------------------------------------------------- UI-State
+const ui = {
+  tab: location.hash.slice(1) || 'home',
+  pantrySort: 'expiry', pantryQ: '', recipeQ: '',
+  quickCat: null, lastUndo: null,
+};
+
+function render() {
+  const ae = document.activeElement;
+  const focusId = ae && ae.id && $('#view').contains(ae) ? ae.id : null;
+  const sel = focusId && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
+
+  $('#hh-name').textContent = data.name;
+  document.body.classList.toggle('home', ui.tab === 'home');
+  const views = { home: viewKitchen, vorrat: viewPantry, liste: viewList, rezepte: viewRecipes, schrank: viewCabinet, mehr: viewMore };
+  if (!views[ui.tab]) ui.tab = 'home';
+  $('#view').innerHTML = views[ui.tab]();
+
+  if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch (e) { } } }
+  if (ui.tab === 'liste') updateQuickInfo();
+}
+
+// ---------------------------------------------------------------- Startseite: Küche
+function badge(x, y, n, cls = '') {
+  return n ? `<g class="bdg ${cls}"><circle cx="${x}" cy="${y}" r="15"/><text x="${x}" y="${y + 1}">${n > 99 ? '99+' : n}</text></g>` : '';
+}
+function viewKitchen() {
+  return `<div class="kitchen">
+  <svg viewBox="20 0 760 330" role="img" aria-label="Küche">
+    <defs><filter id="pencil" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="3.2"/></filter></defs>
+
+    <g class="spot" data-action="goto" data-tab="liste" role="button" tabindex="0" aria-label="Tür: Einkaufsliste">
+      <rect class="bg" x="48" y="106" width="124" height="216" rx="3"/>
+      <g filter="url(#pencil)">
+        <path class="ln" d="M50 320 L48 108 L170 106 L172 320"/>
+        <path class="ln" d="M132 212 C 138 209, 146 209, 156 210 M134 212 l0 6"/>
+        <path class="ln thin" d="M50 320 L172 320"/>
+      </g>
+    </g>
+
+    <g class="spot" data-action="goto" data-tab="vorrat" role="button" tabindex="0" aria-label="Kühlschrank: Vorrat">
+      <path class="bg" d="M204 322 L204 90 L236 64 L352 64 L352 296 L322 322 Z"/>
+      <g filter="url(#pencil)">
+        <path class="ln" d="M205 320 L204 92 C 240 88, 290 89, 321 91 L322 320 Z"/>
+        <path class="ln" d="M204 92 L234 65 L350 64 L321 91 M350 64 L352 294 L322 320"/>
+        <path class="ln" d="M206 164 C 240 166, 290 165, 321 162"/>
+        <path class="ln" d="M292 130 L312 129 M288 236 L310 235"/>
+      </g>
+    </g>
+
+    <g class="spot" data-action="goto" data-tab="rezepte" role="button" tabindex="0" aria-label="Herd: Rezepte">
+      <path class="bg" d="M344 322 L344 200 L370 180 L526 180 L526 302 L500 322 Z M396 146 L416 120 L494 120 L520 146 Z"/>
+      <g filter="url(#pencil)">
+        <path class="ln" d="M444 18 L442 120 M472 18 L470 120"/>
+        <path class="ln" d="M396 146 L416 121 L494 120 L520 146 Z"/>
+        <path class="ln" d="M346 320 L345 201 L500 199 L501 320 Z"/>
+        <path class="ln" d="M345 201 L371 182 L526 181 L500 199 M526 181 L527 300 L501 320"/>
+        <ellipse class="ln" cx="402" cy="191" rx="15" ry="6"/><ellipse class="ln thin" cx="402" cy="191" rx="6" ry="2.4"/>
+        <ellipse class="ln" cx="470" cy="190" rx="15" ry="6"/><ellipse class="ln thin" cx="470" cy="190" rx="6" ry="2.4"/>
+        <circle class="ln thin" cx="390" cy="216" r="5"/><circle class="ln thin" cx="414" cy="216" r="5"/><circle class="ln thin" cx="438" cy="216" r="5"/>
+        <path class="ln" d="M374 232 L472 231 L471 308 L375 309 Z"/>
+        <path class="ln thin" d="M398 256 q8 -6 16 0 t16 0 t16 0 M398 274 q8 -6 16 0 t16 0 t16 0 M398 292 q8 -6 16 0 t16 0 t16 0"/>
+      </g>
+    </g>
+
+    <g class="spot" data-action="goto" data-tab="schrank" role="button" tabindex="0" aria-label="Schrank: Haushaltssachen">
+      <path class="bg" d="M538 322 L538 110 L562 90 L748 90 L748 300 L720 322 Z"/>
+      <g filter="url(#pencil)">
+        <path class="ln" d="M540 320 L538 111 C 600 108, 670 109, 720 110 L721 320 Z"/>
+        <path class="ln" d="M538 111 L561 92 L746 91 L720 110 M746 91 L748 298 L721 320"/>
+        <path class="ln thin" d="M556 152 C 610 150, 660 151, 704 152 M556 196 C 610 194, 660 195, 704 196 M556 240 C 610 239, 660 240, 704 239 M556 282 C 610 281, 660 282, 704 280"/>
+        <path class="ln" d="M620 131 L640 131 M620 174 L640 174 M620 218 L640 218 M620 262 L640 262"/>
+      </g>
+    </g>
+  </svg>
+</div>`;
+}
+
+// ---------------------------------------------------------------- Ansicht: Schrank (Haushaltssachen)
+function hhStock() {
+  return data.products.filter(p => p.categoryId === 'cat-haushalt')
+    .map(p => ({ p, have: haveQty(p.id, p.unit).qty, onList: data.shopping.some(s => !s.checked && s.productId === p.id) }))
+    .sort((a, b) => a.have - b.have || a.p.name.localeCompare(b.p.name));
+}
+function viewCabinet() {
+  const list = hhStock();
+  const rows = list.map(({ p, have, onList }) => `<div class="item stock ${have <= 0 ? 'empty-s' : have <= 1 ? 'low' : ''}" style="cursor:default">
+      <div class="emoji">${cat(p.categoryId).emoji}</div>
+      <div class="grow"><div class="item-name">${esc(p.name)}</div><div class="item-meta">${onList ? 'auf der Liste' : have <= 0 ? 'leer – nachkaufen?' : have <= 1 ? 'nur noch 1' : 'genug da'}</div></div>
+      <button class="mini" data-action="hh-dec" data-id="${p.id}" aria-label="Eins weniger">−</button>
+      <div class="qty">${round(have, 2).toLocaleString('de-AT')}<small>${esc(p.unit)}</small></div>
+      <button class="mini" data-action="hh-inc" data-id="${p.id}" aria-label="Eins mehr">+</button>
+      <button class="mini" data-action="hh-buy" data-id="${p.id}" aria-label="Auf die Einkaufsliste" ${onList ? 'style="opacity:.4"' : ''}>🛒</button>
+    </div>`).join('');
+  return `<div class="view-head"><div><h1>Haushalt</h1><p>Klopapier, Spülmittel & Co. – mit − und + zählst du mit</p></div></div>
+    ${list.length ? `<div class="stack">${rows}</div>` : `<div class="empty card"><span class="big">🧻</span>Noch nichts im Schrank.<br>Füg mit <b>+</b> Sachen wie Klopapier oder Spülmittel hinzu.</div>`}
+    <button class="fab" data-action="pantry-add" data-cat="cat-haushalt" aria-label="Haushaltssache hinzufügen">+</button>`;
+}
+
+// ---------------------------------------------------------------- Ansicht: Vorrat
+function itemRow(i) {
+  const p = prod(i.productId) || { name: '?', categoryId: 'cat-sonst' };
+  const dl = daysLeft(i), lv = level(dl), lab = daysLabel(dl);
+  const age = daysBetween(i.addedAt, today());
+  return `<div class="item lvl-${lv}" data-action="pantry-edit" data-id="${i.id}">
+    <div class="emoji">${cat(p.categoryId).emoji}</div>
+    <div class="grow">
+      <div class="item-name">${esc(p.name)}${i.opened ? '<span class="tag opened">offen</span>' : ''}</div>
+      <div class="item-meta">${fmtQty(i.qty, i.unit)} · ${age === 0 ? 'heute gekauft' : age === 1 ? 'seit gestern' : `seit ${age} Tagen`} · bis ${fmtDate(i.expiresAt)}</div>
+      <div class="fresh"><span style="width:${freshPct(i)}%"></span></div>
+    </div>
+    <div class="days"><b>${lab.big}</b><small>${lab.small}</small></div>
+  </div>`;
+}
+function viewPantry() {
+  const q = norm(ui.pantryQ);
+  const food = data.pantry.filter(i => !isHH(i));
+  let items = food.filter(i => !q || norm(prod(i.productId)?.name).includes(q));
+  const urgent = urgentItems();
+  const soon = food.filter(i => { const d = daysLeft(i); return d > warnDays() && d <= 5; }).length;
+  let body = '';
+  if (!food.length) {
+    body = `<div class="empty card"><span class="big">🧺</span>Dein Vorrat ist leer.<br>Hak Sachen auf der Einkaufsliste ab oder füg sie mit <b>+</b> hinzu.</div>`;
+  } else if (ui.pantrySort === 'expiry') {
+    items.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+    body = `<div class="stack">${items.map(itemRow).join('')}</div>`;
+  } else {
+    body = sortedCats().map(c => {
+      const its = items.filter(i => prod(i.productId)?.categoryId === c.id).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+      if (!its.length) return '';
+      return `<div class="cat-head">${c.emoji} ${esc(c.name)} <span class="muted">· ${its.length}</span></div><div class="stack">${its.map(itemRow).join('')}</div>`;
+    }).join('');
+  }
+  const alert = urgent.length && !q ? `<div class="alert">
+      <h2>🔥 Muss bald weg</h2>
+      <div class="chips">${urgent.map(i => { const dl = daysLeft(i); return `<span class="chip">${esc(prod(i.productId)?.name)} · <b>${dl < 0 ? 'abgelaufen' : dl === 0 ? 'heute' : dl === 1 ? 'morgen' : dl + ' T.'}</b></span>`; }).join('')}</div>
+      <button class="btn small primary" style="margin-top:12px" data-action="goto" data-tab="rezepte">Rezeptideen ansehen →</button>
+    </div>` : '';
+  return `<div class="view-head"><div><h1>Vorrat</h1><p>${food.length} Sachen daheim${urgent.length ? ` · <b style="color:var(--red)">${urgent.length} dringend</b>` : ''}${soon ? ` · ${soon} bald` : ''}</p></div></div>
+    ${alert}
+    <div class="row" style="margin:12px 0">
+      <div class="search grow"><input class="input" id="pantry-q" placeholder="Suchen…" value="${esc(ui.pantryQ)}" data-input="pantry-q"></div>
+      <div class="seg"><button class="${ui.pantrySort === 'expiry' ? 'on' : ''}" data-action="pantry-sort" data-v="expiry">Ablauf</button><button class="${ui.pantrySort === 'cat' ? 'on' : ''}" data-action="pantry-sort" data-v="cat">Kategorie</button></div>
+    </div>
+    ${body}
+    <button class="fab" data-action="pantry-add" aria-label="Zum Vorrat hinzufügen">+</button>`;
+}
+
+// ---------------------------------------------------------------- Ansicht: Einkaufsliste
+function listRow(s) {
+  const p = prod(s.productId) || { name: '?' };
+  const have = haveQty(s.productId, s.unit);
+  const recs = (s.recipeIds || []).map(id => data.recipes.find(r => r.id === id)).filter(Boolean);
+  const meta = [
+    recs.length ? recs.map(r => `<span class="tag rec">${r.emoji || '🍽'} ${esc(r.name)}</span>`).join('') : '',
+    !s.checked && (have.qty > 0 || have.other.length) ? `daheim: ${[have.qty > 0 ? fmtQty(have.qty, s.unit) : '', ...have.other].filter(Boolean).join(', ')}` : '',
+    s.checked ? '→ im Vorrat' : '',
+  ].filter(Boolean).join(' ');
+  return `<div class="li ${s.checked ? 'done' : ''}">
+    <button class="check" data-action="toggle-check" data-id="${s.id}" aria-label="Abhaken"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+    <div class="li-body" data-action="list-edit" data-id="${s.id}">
+      <div class="li-name">${esc(p.name)}</div>
+      ${meta ? `<div class="li-meta">${meta}</div>` : ''}
+    </div>
+    <div class="li-qty">${fmtQty(s.qty, s.unit)}</div>
+  </div>`;
+}
+function suggCard({ r, s }) {
+  const uses = s.uses.slice(0, 3).map(u => {
+    const n = esc(prod(u.productId)?.name);
+    if (u.dl <= warnDays()) return `<span class="hot">${n} (${u.dl < 0 ? 'abgel.' : u.dl === 0 ? 'heute' : u.dl + ' T.'})</span>`;
+    return `<b>${n}</b>`;
+  }).join(', ');
+  return `<div class="card sugg" data-action="recipe-open" data-id="${r.id}">
+    <div class="sugg-top"><div class="emoji">${r.emoji || '🍽'}</div><div class="grow"><div class="recipe-name">${esc(r.name)}</div><small>${s.uses.length}/${r.ingredients.length} Zutaten daheim</small></div></div>
+    <div class="uses">nutzt ${uses}${s.uses.length > 3 ? ' …' : ''}</div>
+    <button class="btn small primary" data-action="recipe-open" data-id="${r.id}">Portionen wählen →</button>
+  </div>`;
+}
+function viewList() {
+  const open = data.shopping.filter(s => !s.checked);
+  const done = data.shopping.filter(s => s.checked).sort((a, b) => (b.checkedAt || 0) - (a.checkedAt || 0));
+  const sugg = suggestions().slice(0, 6);
+  const groups = sortedCats().map(c => {
+    const its = open.filter(s => (prod(s.productId)?.categoryId || 'cat-sonst') === c.id).sort((a, b) => (prod(a.productId)?.name || '').localeCompare(prod(b.productId)?.name || ''));
+    if (!its.length) return '';
+    return `<div class="cat-head">${c.emoji} ${esc(c.name)}</div><div class="stack">${its.map(listRow).join('')}</div>`;
+  }).join('');
+  return `<div class="view-head"><div><h1>Einkauf</h1><p>${open.length ? `${open.length} offen` : 'Alles erledigt'}${done.length ? ` · ${done.length} im Korb` : ''}</p></div></div>
+    <div class="card quick">
+      <form class="quick-row" data-form="quick-add" autocomplete="off">
+        <input class="input grow" id="quick-input" list="dl-products" placeholder="Was brauchst du? z.B. „2 l Milch“" data-input="quick">
+        <button class="btn primary" type="submit">+</button>
+      </form>
+      <div class="quick-info" id="quick-info"></div>
+    </div>
+    ${productDatalist()}
+    ${sugg.length ? `<div class="section-title"><span>💡 Passt zu deinem Vorrat</span><button class="btn ghost small" data-action="goto" data-tab="rezepte">alle</button></div><div class="sugg-strip">${sugg.map(suggCard).join('')}</div>` : ''}
+    ${open.length ? groups : `<div class="empty"><span class="big">🛒</span>Die Liste ist leer.<br>Tipp oben etwas ein oder wähle ein Rezept.</div>`}
+    ${done.length ? `<div class="section-title"><span>✓ Im Korb – schon im Vorrat</span><button class="btn ghost small" data-action="clear-done">Leeren</button></div><div class="stack">${done.map(listRow).join('')}</div>` : ''}`;
+}
+function productDatalist() {
+  return `<datalist id="dl-products">${[...data.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
+}
+function updateQuickInfo() {
+  const el = $('#quick-info'), inp = $('#quick-input');
+  if (!el || !inp) return;
+  const { name, qty, unit } = parseQuick(inp.value);
+  if (!name) { el.innerHTML = ''; return; }
+  const p = prodByName(name);
+  if (p) {
+    const c = cat(p.categoryId), have = haveQty(p.id, unit || p.unit);
+    el.innerHTML = `${c.emoji} ${esc(c.name)} · <b>${fmtQty(qty || 1, unit || p.unit)}</b>${have.qty > 0 ? ` · <span class="muted">daheim: ${fmtQty(have.qty, unit || p.unit)}</span>` : ''}`;
+  } else {
+    if (!ui.quickCat || ui.quickCatFor !== norm(name)) { ui.quickCat = guessCat(name); ui.quickCatFor = norm(name); }
+    el.innerHTML = `<div class="muted" style="margin-bottom:8px">Neu: <b style="color:var(--ink)">${esc(name)}</b> ${qty ? '· ' + fmtQty(qty, unit || guessUnit(name, ui.quickCat)) : ''} – Kategorie?</div>
+      <div class="chips">${sortedCats().map(c => `<button type="button" class="chip ${c.id === ui.quickCat ? 'on' : ''}" data-action="quick-cat" data-id="${c.id}">${c.emoji} ${esc(c.name)}</button>`).join('')}</div>
+      <div class="hint">Haltbarkeit danach: ${cat(ui.quickCat).shelfDays} Tage (änderbar unter Mehr → Artikel)</div>`;
+  }
+}
+
+// ---------------------------------------------------------------- Ansicht: Rezepte
+function recipeCard(r, s) {
+  const chips = s.uses.map(u => {
+    const cls = u.dl <= warnDays() ? 'hot' : u.dl <= 5 ? 'warm' : '';
+    return `<span class="mchip ${cls}">${esc(prod(u.productId)?.name)}</span>`;
+  }).join('');
+  return `<div class="card recipe" data-action="recipe-open" data-id="${r.id}">
+    <div class="emoji">${r.emoji || '🍽'}</div>
+    <div class="grow"><div class="recipe-name">${esc(r.name)}</div>
+      <small>${r.servings} Portionen · ${r.ingredients.length} Zutaten${s.uses.length ? ` · ${s.uses.length} daheim` : ''}</small>
+      ${chips ? `<div class="match">${chips}</div>` : ''}
+    </div>
+  </div>`;
+}
+function viewRecipes() {
+  const q = norm(ui.recipeQ);
+  const all = data.recipes.map(r => ({ r, s: scoreRecipe(r) })).filter(x => !q || norm(x.r.name).includes(q) || x.r.ingredients.some(i => norm(prod(i.productId)?.name).includes(q)));
+  const sugg = all.filter(x => x.s.suggested).sort((a, b) => b.s.score - a.s.score);
+  const rest = all.filter(x => !x.s.suggested).sort((a, b) => a.r.name.localeCompare(b.r.name));
+  return `<div class="view-head"><div><h1>Rezepte</h1><p>${data.recipes.length} gespeichert</p></div><button class="btn primary small" data-action="recipe-new">+ Neu</button></div>
+    <div class="search" style="margin-bottom:6px"><input class="input" id="recipe-q" placeholder="Rezept oder Zutat suchen…" value="${esc(ui.recipeQ)}" data-input="recipe-q"></div>
+    ${sugg.length ? `<div class="section-title"><span>💡 Vorgeschlagen – nutzt deinen Vorrat</span></div><div class="stack">${sugg.map(x => recipeCard(x.r, x.s)).join('')}</div>` : ''}
+    ${rest.length ? `<div class="section-title"><span>${sugg.length ? 'Weitere Rezepte' : 'Alle Rezepte'}</span></div><div class="stack">${rest.map(x => recipeCard(x.r, x.s)).join('')}</div>` : ''}
+    ${!data.recipes.length ? `<div class="empty"><span class="big">📖</span>Noch keine Rezepte.<br>Leg deine Lieblingsgerichte an – dann schlag ich sie dir passend zum Vorrat vor.</div>` : ''}`;
+}
+
+// ---------------------------------------------------------------- Ansicht: Mehr / Einstellungen
+function viewMore() {
+  const g = config.github;
+  const syncInfo = Sync.configured()
+    ? `<div class="set-row"><div class="grow"><b>Verbunden mit ${esc(g.owner)}/${esc(g.repo)}</b><div class="hint">${Sync.state === 'error' ? `<span style="color:var(--red)">${esc(Sync.msg)}</span>` : Sync.lastOk ? 'Zuletzt synchronisiert ' + Sync.lastOk.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' }) : 'Noch nicht synchronisiert'}</div></div><button class="btn small primary" data-action="sync-all">Sync</button></div>
+       <div class="set-row"><button class="btn small" data-action="github-setup">Einstellungen ändern</button><button class="btn small danger" data-action="github-disconnect">Trennen</button></div>`
+    : `<div class="set-row"><div class="grow"><b>Nur auf diesem Gerät</b><div class="hint">Verbinde ein GitHub-Repo, um Handy und Laptop zu synchronisieren.</div></div><button class="btn small primary" data-action="github-setup">Verbinden</button></div>`;
+  return `<div class="view-head"><div><h1>Mehr</h1><p>Haushalte, Sync & Haltbarkeiten</p></div></div>
+
+    <div class="section-title"><span>🏠 Haushalte</span></div>
+    <div class="card set">
+      ${config.households.map(h => `<div class="set-row click" data-action="hh-switch" data-id="${h.id}"><span style="font-size:1.2rem">${h.id === config.active ? '🟢' : '⚪️'}</span><div class="grow"><b>${esc(h.name)}</b>${h.id === config.active ? '<div class="hint">aktiv</div>' : ''}</div>${h.id === config.active ? `<button class="btn small" data-action="hh-rename">Umbenennen</button>` : ''}</div>`).join('')}
+      <div class="set-row"><button class="btn small" data-action="hh-new">+ Neuer Haushalt</button>${config.households.length > 1 ? `<button class="btn small danger" data-action="hh-delete">Aktiven entfernen</button>` : ''}</div>
+    </div>
+
+    <div class="section-title"><span>☁️ Sync über GitHub</span></div>
+    <div class="card set">${syncInfo}</div>
+
+    <div class="section-title"><span>⏰ Warnungen</span></div>
+    <div class="card set">
+      <div class="set-row"><div class="grow"><b>Als „dringend“ markieren</b><div class="hint">wenn nur noch so viele Tage übrig sind</div></div><input class="num" type="number" min="0" max="30" value="${warnDays()}" data-change="warn-days"></div>
+      <div class="set-row"><div class="grow"><b>Benachrichtigung</b><div class="hint">einmal am Tag beim Öffnen, wenn etwas weg muss</div></div><label class="switch"><input type="checkbox" ${config.notify ? 'checked' : ''} data-change="notify"><span></span></label></div>
+    </div>
+
+    <div class="section-title"><span>🗂 Kategorien & Haltbarkeit (Tage)</span><button class="btn ghost small" data-action="cat-new">+ Neu</button></div>
+    <div class="card set" style="padding:12px 16px">
+      <div class="cat-grid"><div class="hdr" style="text-align:left">Kategorie</div><div class="hdr">zu</div><div class="hdr">offen</div>
+      ${sortedCats().map(c => `<div class="click" data-action="cat-edit" data-id="${c.id}" style="cursor:pointer">${c.emoji} ${esc(c.name)}</div>
+        <input class="num" type="number" min="0" value="${c.shelfDays}" data-change="cat-days" data-id="${c.id}" data-field="shelfDays">
+        <input class="num" type="number" min="0" value="${c.openedDays ?? ''}" data-change="cat-days" data-id="${c.id}" data-field="openedDays">`).join('')}
+      </div>
+      <div class="hint" style="margin-top:10px">„zu“ = Haltbarkeit ab Kauf, „offen“ = nach dem Anbrechen. Pro Artikel überschreibbar.</div>
+    </div>
+
+    <div class="section-title"><span>🏷 Artikel (${data.products.length})</span></div>
+    <div class="card set">
+      ${[...data.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<div class="set-row click" data-action="product-edit" data-id="${p.id}"><span>${cat(p.categoryId).emoji}</span><div class="grow"><b>${esc(p.name)}</b><div class="hint">${esc(cat(p.categoryId).name)} · ${p.unit} · ${shelfDays(p)} T. / offen ${openedDays(p)} T.${p.shelfDays != null || p.openedDays != null ? ' (eigene)' : ''}</div></div><span class="muted">›</span></div>`).join('') || '<div class="set-row muted">Noch keine Artikel</div>'}
+    </div>
+
+    <div class="section-title"><span>💾 Daten</span></div>
+    <div class="card set">
+      <div class="set-row"><button class="btn small" data-action="export">Exportieren (JSON)</button><button class="btn small" data-action="import">Importieren</button></div>
+      <div class="set-row"><button class="btn small" data-action="seed">Beispieldaten laden</button><button class="btn small danger" data-action="wipe">Haushalt leeren</button></div>
+    </div>
+    <p class="hint" style="text-align:center;margin:24px 0">Vorrat & Einkauf · Daten bleiben bei dir (Browser + dein GitHub-Repo)</p>`;
+}
+
+// ---------------------------------------------------------------- Sheets (Dialoge)
+function openSheet(html, onMount) {
+  closeSheet();
+  const bg = document.createElement('div');
+  bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog">${html}</div>`;
+  bg.addEventListener('click', e => { if (e.target === bg) closeSheet(); });
+  $('#sheet-root').appendChild(bg);
+  document.body.style.overflow = 'hidden';
+  if (onMount) onMount($('.sheet', bg));
+}
+function closeSheet() { $('#sheet-root').innerHTML = ''; document.body.style.overflow = ''; }
+const sheetEl = () => $('#sheet-root .sheet');
+
+function unitSelect(name, value) {
+  return `<select class="input" name="${name}">${UNITS.map(u => `<option ${u === value ? 'selected' : ''}>${u}</option>`).join('')}</select>`;
+}
+function catSelect(name, value) {
+  return `<select class="input" name="${name}">${sortedCats().map(c => `<option value="${c.id}" ${c.id === value ? 'selected' : ''}>${c.emoji} ${esc(c.name)}</option>`).join('')}</select>`;
+}
+
+// Vorrat: Eintrag bearbeiten
+function sheetPantryEdit(id) {
+  const i = data.pantry.find(x => x.id === id); if (!i) return;
+  const p = prod(i.productId), c = cat(p.categoryId), dl = daysLeft(i);
+  openSheet(`
+    <div class="sheet-head"><div class="emoji">${c.emoji}</div><h2>${esc(p.name)}</h2></div>
+    <form data-form="pantry-save" data-id="${i.id}">
+      <div class="card" style="padding:14px;margin-bottom:16px">
+        <div class="row"><div class="grow"><b>Angebrochen / geöffnet</b><div class="hint" id="open-hint">${i.opened ? `seit ${fmtDate(i.openedAt)} offen` : `danach noch ${openedDays(p)} Tage haltbar`}</div></div>
+        <label class="switch"><input type="checkbox" name="opened" ${i.opened ? 'checked' : ''} data-change="toggle-open" data-id="${i.id}"><span></span></label></div>
+      </div>
+      <div class="row" style="gap:8px"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(i.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', i.unit)}</label></div>
+      <label class="field"><span>Haltbar bis</span><input class="input" type="date" name="expiresAt" value="${i.expiresAt}"></label>
+      <div class="chips" style="margin:-4px 0 14px">${[['+1 Tag', 1], ['+3 Tage', 3], ['+1 Woche', 7], ['+1 Monat', 30]].map(([l, n]) => `<button type="button" class="chip" data-action="exp-plus" data-n="${n}">${l}</button>`).join('')}</div>
+      <p class="hint">Gekauft am ${fmtDate(i.addedAt)} · ${dl < 0 ? `<b style="color:var(--red)">seit ${-dl} Tagen abgelaufen</b>` : `noch ${dl} Tage`}</p>
+      <div class="sheet-actions">
+        <button type="submit" class="btn primary">Speichern</button>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn" data-action="pantry-rebuy" data-id="${i.id}">🛒 Nachkaufen</button>
+        <button type="button" class="btn danger" data-action="pantry-used" data-id="${i.id}">✓ Aufgebraucht</button>
+      </div>
+    </form>`);
+}
+
+// Vorrat: Hinzufügen
+function sheetPantryAdd(presetCat) {
+  openSheet(`
+    <div class="sheet-head"><div class="emoji">🧺</div><h2>Zum Vorrat</h2></div>
+    <form data-form="pantry-add" autocomplete="off">
+      <label class="field"><span>Was?</span><input class="input" name="name" list="dl-products" required placeholder="z.B. Milch" data-input="pa-name"></label>
+      ${productDatalist()}
+      <label class="field"><span>Kategorie</span>${catSelect('categoryId', 'cat-sonst')}</label>
+      <div class="row"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="1"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', 'Stk')}</label></div>
+      <label class="field"><span>Haltbar bis</span><input class="input" type="date" name="expiresAt" value="${addDays(today(), 30)}"></label>
+      <label class="row" style="margin-bottom:10px"><span class="grow"><b>Schon angebrochen</b></span><span class="switch"><input type="checkbox" name="opened"><span></span></span></label>
+      <div class="sheet-actions"><button type="submit" class="btn primary">Hinzufügen</button></div>
+    </form>`, s => {
+      const f = $('form', s); updatePantryAddForm(f, true);
+      if (presetCat) { f.categoryId.value = presetCat; f.dataset.touchedCat = '1'; f.expiresAt.value = addDays(today(), cat(presetCat).shelfDays); }
+      setTimeout(() => f.name.focus(), 50);
+    });
+}
+function updatePantryAddForm(f, initial) {
+  const name = f.name.value;
+  const p = prodByName(name);
+  const catId = p ? p.categoryId : guessCat(name);
+  if (p || initial || !f.dataset.touchedCat) f.categoryId.value = catId;
+  if (p) f.unit.value = p.unit; else if (name) f.unit.value = guessUnit(name, catId);
+  const days = p ? shelfDays(p) : cat(f.categoryId.value).shelfDays;
+  f.expiresAt.value = addDays(today(), days);
+}
+
+// Einkaufsliste: Eintrag bearbeiten
+function sheetListEdit(id) {
+  const s = data.shopping.find(x => x.id === id); if (!s) return;
+  const p = prod(s.productId);
+  openSheet(`
+    <div class="sheet-head"><div class="emoji">${cat(p.categoryId).emoji}</div><h2>${esc(p.name)}</h2></div>
+    <form data-form="list-save" data-id="${s.id}">
+      <div class="row"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(s.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', s.unit)}</label></div>
+      <label class="field"><span>Kategorie (für den Artikel)</span>${catSelect('categoryId', p.categoryId)}</label>
+      <div class="sheet-actions"><button class="btn primary" type="submit">Speichern</button><button class="btn danger" type="button" data-action="list-delete" data-id="${s.id}">Entfernen</button></div>
+    </form>`);
+}
+
+// Rezept: Detail mit Portionen-Multiplikator
+function sheetRecipe(id, factor = 1) {
+  const r = data.recipes.find(x => x.id === id); if (!r) return;
+  ui.recipeFactor = factor; ui.recipeId = id;
+  openSheet(`<div id="recipe-sheet"></div>`, () => renderRecipeSheet());
+}
+function renderRecipeSheet() {
+  const r = data.recipes.find(x => x.id === ui.recipeId); if (!r) return closeSheet();
+  const f = ui.recipeFactor;
+  const needs = recipeNeeds(r, f);
+  ui.recipeSel = ui.recipeSel && ui.recipeSelFor === `${r.id}:${f}` ? ui.recipeSel : Object.fromEntries(needs.map(n => [n.p.id, n.buy > 0]));
+  ui.recipeSelFor = `${r.id}:${f}`;
+  const count = needs.filter(n => ui.recipeSel[n.p.id]).length;
+  const s = scoreRecipe(r);
+  $('#recipe-sheet').innerHTML = `
+    <div class="sheet-head"><div class="emoji" style="width:56px;height:56px;font-size:1.9rem">${r.emoji || '🍽'}</div><div class="grow"><h2>${esc(r.name)}</h2><small>Grundrezept: ${r.servings} Portionen</small></div><button class="btn small" data-action="recipe-edit" data-id="${r.id}">Bearbeiten</button></div>
+    ${s.uses.some(u => u.dl <= warnDays()) ? `<div class="alert" style="padding:12px 14px">🔥 Verbraucht: ${s.uses.filter(u => u.dl <= 5).map(u => `<b>${esc(prod(u.productId)?.name)}</b>`).join(', ')}</div>` : ''}
+    <div class="card" style="padding:14px;display:flex;align-items:center;gap:12px;margin-bottom:14px">
+      <div class="grow"><b>Menge</b><div class="hint">= ${round(r.servings * f, 1)} Portionen</div></div>
+      <div class="stepper"><button data-action="factor" data-d="-1">−</button><output>×${round(f, 2).toLocaleString('de-AT')}</output><button data-action="factor" data-d="1">+</button></div>
+    </div>
+    <div class="card" style="padding:4px 14px">
+      ${needs.map(n => {
+        let st, cls;
+        if (n.buy <= 0 && n.have.qty >= n.need) { st = `daheim: ${fmtQty(n.have.qty, n.ing.unit)}`; cls = 'ok-t'; }
+        else if (n.buy <= 0 && n.onList > 0) { st = `steht schon auf der Liste (${fmtQty(n.onList, n.ing.unit)})`; cls = 'ok-t'; }
+        else if (n.have.qty > 0 || n.onList > 0) { st = `daheim ${fmtQty(n.have.qty, n.ing.unit)}${n.onList ? `, auf Liste ${fmtQty(n.onList, n.ing.unit)}` : ''} – fehlt ${fmtQty(n.buy, n.ing.unit)}`; cls = 'part-t'; }
+        else { st = n.have.other.length ? `daheim: ${n.have.other.join(', ')} (andere Einheit – prüfen)` : 'fehlt'; cls = n.have.other.length ? 'part-t' : 'miss-t'; }
+        return `<label class="ing"><input type="checkbox" data-change="recipe-sel" data-id="${n.p.id}" ${ui.recipeSel[n.p.id] ? 'checked' : ''}>
+          <div class="grow"><div class="ing-name">${esc(n.p.name)} <span class="muted" style="font-weight:400">· ${fmtQty(n.need, n.ing.unit)}</span></div><div class="ing-status ${cls}">${st}</div></div>
+          <div class="ing-buy">${n.buy > 0 ? '+ ' + fmtQty(n.buy, n.ing.unit) : n.have.other.length ? '+ ' + fmtQty(n.need, n.ing.unit) : ''}</div></label>`;
+      }).join('')}
+    </div>
+    <div class="sheet-actions"><button class="btn primary" data-action="recipe-to-list" ${count ? '' : 'disabled'}>🛒 ${count ? `${count} ${count === 1 ? 'Sache' : 'Sachen'} auf die Liste` : 'Alles da!'}</button></div>
+    <div class="sheet-actions"><button class="btn" data-action="recipe-cooked">🍳 Gekocht – aus Vorrat abziehen</button></div>
+    ${r.notes ? `<div class="section-title"><span>Zubereitung</span></div><div class="card" style="padding:14px;white-space:pre-wrap;line-height:1.5">${esc(r.notes)}</div>` : ''}`;
+}
+
+// Rezept: anlegen / bearbeiten
+function sheetRecipeEdit(id) {
+  const r = id ? data.recipes.find(x => x.id === id) : { name: '', emoji: '🍽', servings: 2, ingredients: [], notes: '' };
+  const rows = r.ingredients.map(i => ({ name: prod(i.productId)?.name || '', qty: i.qty, unit: i.unit }));
+  if (!rows.length) rows.push({ name: '', qty: '', unit: 'Stk' }, { name: '', qty: '', unit: 'Stk' });
+  const row = x => `<div class="ing-edit"><input class="input" name="iname" list="dl-products" placeholder="Zutat" value="${esc(x.name)}" data-input="ing-name"><input class="input" name="iqty" inputmode="decimal" placeholder="Menge" value="${x.qty === '' ? '' : round(x.qty, 3)}">${unitSelect('iunit', x.unit).replace('class="input"', 'class="input"')}<button type="button" class="icon-btn" data-action="ing-del">✕</button></div>`;
+  ui.ingRowTpl = row({ name: '', qty: '', unit: 'Stk' });
+  openSheet(`
+    <div class="sheet-head"><h2>${id ? 'Rezept bearbeiten' : 'Neues Rezept'}</h2></div>
+    <form data-form="recipe-save" data-id="${id || ''}" autocomplete="off">
+      <div class="row"><label class="field" style="width:76px"><span>Emoji</span><input class="input" name="emoji" value="${esc(r.emoji || '')}" style="text-align:center;font-size:1.3rem"></label>
+      <label class="field grow"><span>Name</span><input class="input" name="name" required value="${esc(r.name)}" placeholder="z.B. Burritos"></label>
+      <label class="field" style="width:90px"><span>Portionen</span><input class="input" name="servings" inputmode="numeric" value="${r.servings}"></label></div>
+      <label class="field" style="margin-bottom:6px"><span>Zutaten (für die angegebenen Portionen)</span></label>
+      <div id="ing-rows">${rows.map(row).join('')}</div>
+      ${productDatalist()}
+      <button type="button" class="btn small" data-action="ing-add" style="margin:4px 0 14px">+ Zutat</button>
+      <p class="hint" style="margin-top:-6px;margin-bottom:14px">Neue Zutaten werden automatisch als Artikel angelegt (Kategorie wird geraten, änderbar unter Mehr).</p>
+      <label class="field"><span>Zubereitung / Notizen</span><textarea class="input" name="notes">${esc(r.notes || '')}</textarea></label>
+      <div class="sheet-actions"><button class="btn primary" type="submit">Speichern</button>${id ? `<button class="btn danger" type="button" data-action="recipe-delete" data-id="${id}">Löschen</button>` : ''}</div>
+    </form>`);
+}
+
+// Artikel bearbeiten
+function sheetProduct(id) {
+  const p = prod(id); if (!p) return;
+  const c = cat(p.categoryId);
+  openSheet(`
+    <div class="sheet-head"><div class="emoji">${c.emoji}</div><h2>${esc(p.name)}</h2></div>
+    <form data-form="product-save" data-id="${p.id}">
+      <label class="field"><span>Name</span><input class="input" name="name" value="${esc(p.name)}" required></label>
+      <div class="row"><label class="field grow"><span>Kategorie</span>${catSelect('categoryId', p.categoryId)}</label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', p.unit)}</label></div>
+      <div class="row"><label class="field grow"><span>Haltbar (Tage, ungeöffnet)</span><input class="input" name="shelfDays" inputmode="numeric" value="${p.shelfDays ?? ''}" placeholder="Kategorie: ${c.shelfDays}"></label>
+      <label class="field grow"><span>Nach Öffnen (Tage)</span><input class="input" name="openedDays" inputmode="numeric" value="${p.openedDays ?? ''}" placeholder="Kategorie: ${c.openedDays ?? 5}"></label></div>
+      <p class="hint">Leer lassen = Wert der Kategorie verwenden. Beispiel Konserve: ungeöffnet 540 Tage, geöffnet 5 Tage.</p>
+      <div class="sheet-actions"><button class="btn primary" type="submit">Speichern</button><button class="btn danger" type="button" data-action="product-delete" data-id="${p.id}">Löschen</button></div>
+    </form>`);
+}
+
+// Kategorie bearbeiten / anlegen
+function sheetCategory(id) {
+  const c = id ? data.categories.find(x => x.id === id) : { name: '', emoji: '🍽', shelfDays: 7, openedDays: 3 };
+  openSheet(`
+    <div class="sheet-head"><h2>${id ? 'Kategorie' : 'Neue Kategorie'}</h2></div>
+    <form data-form="cat-save" data-id="${id || ''}">
+      <div class="row"><label class="field" style="width:76px"><span>Emoji</span><input class="input" name="emoji" value="${esc(c.emoji)}" style="text-align:center;font-size:1.3rem"></label><label class="field grow"><span>Name</span><input class="input" name="name" value="${esc(c.name)}" required></label></div>
+      <div class="row"><label class="field grow"><span>Haltbar (Tage)</span><input class="input" name="shelfDays" inputmode="numeric" value="${c.shelfDays}"></label><label class="field grow"><span>Nach Öffnen (Tage)</span><input class="input" name="openedDays" inputmode="numeric" value="${c.openedDays ?? ''}"></label></div>
+      <div class="sheet-actions"><button class="btn primary" type="submit">Speichern</button>${id && id !== 'cat-sonst' ? `<button class="btn danger" type="button" data-action="cat-delete" data-id="${id}">Löschen</button>` : ''}</div>
+    </form>`);
+}
+
+// GitHub verbinden
+function sheetGithub() {
+  const g = config.github;
+  openSheet(`
+    <div class="sheet-head"><div class="emoji">☁️</div><h2>Mit GitHub verbinden</h2></div>
+    <div class="card" style="padding:14px;margin-bottom:16px;font-size:.9rem;line-height:1.5">
+      <b>So geht's (einmalig, ca. 3 Min.):</b><br>
+      1. Auf GitHub ein <b>privates</b> Repo anlegen, z.B. <code>vorrat-daten</code>.<br>
+      2. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-grained Token erstellen</a> → „Only select repositories“ → <code>vorrat-daten</code> → Permissions: <b>Contents: Read and write</b>.<br>
+      3. Token hier einfügen. Auf dem Handy dasselbe nochmal (oder denselben Token nutzen).<br>
+      <span class="muted">Der Token bleibt nur auf diesem Gerät gespeichert.</span>
+    </div>
+    <form data-form="github-save" autocomplete="off">
+      <div class="row"><label class="field grow"><span>GitHub-Benutzer</span><input class="input" name="owner" value="${esc(g.owner)}" placeholder="deinname" required autocapitalize="off"></label>
+      <label class="field grow"><span>Repo</span><input class="input" name="repo" value="${esc(g.repo || 'vorrat-daten')}" required autocapitalize="off"></label></div>
+      <label class="field"><span>Token</span><input class="input" name="token" type="password" value="${esc(g.token)}" placeholder="github_pat_…" required autocapitalize="off"></label>
+      <div class="row"><label class="field grow"><span>Branch</span><input class="input" name="branch" value="${esc(g.branch || 'main')}" autocapitalize="off"></label><label class="field grow"><span>Ordner</span><input class="input" name="dir" value="${esc(g.dir || 'haushalte')}" autocapitalize="off"></label></div>
+      <div id="gh-msg" class="hint"></div>
+      <div class="sheet-actions"><button class="btn primary" type="submit">Verbinden & synchronisieren</button></div>
+    </form>`);
+}
+
+// Haushalt-Menü
+function sheetHouseholds() {
+  openSheet(`
+    <div class="sheet-head"><h2>Haushalt</h2></div>
+    <div class="card set">
+      ${config.households.map(h => `<div class="set-row click" data-action="hh-switch" data-id="${h.id}"><span>${h.id === config.active ? '🟢' : '⚪️'}</span><b class="grow">${esc(h.name)}</b></div>`).join('')}
+    </div>
+    <div class="sheet-actions"><button class="btn" data-action="hh-new">+ Neuer Haushalt</button></div>`);
+}
+
+// ---------------------------------------------------------------- Eigene Dialoge (statt confirm/prompt – funktionieren überall)
+function dialog({ text, input, value = '', ok = 'OK', cancel = 'Abbrechen' }) {
+  return new Promise(resolve => {
+    const bg = document.createElement('div');
+    bg.className = 'sheet-bg dlg';
+    bg.innerHTML = `<form class="sheet" style="max-width:440px">
+      <p style="font-size:1.05rem;line-height:1.45;margin:4px 2px 16px;white-space:pre-line">${esc(text)}</p>
+      ${input ? `<input class="input" name="v" value="${esc(value)}" style="margin-bottom:4px">` : ''}
+      <div class="sheet-actions"><button type="button" class="btn" data-x="cancel">${esc(cancel)}</button><button class="btn primary" type="submit">${esc(ok)}</button></div></form>`;
+    const done = v => { bg.remove(); resolve(v); };
+    const f = bg.querySelector('form');
+    f.addEventListener('submit', e => { e.preventDefault(); e.stopPropagation(); done(input ? f.v.value.trim() || null : true); });
+    bg.addEventListener('click', e => { if (e.target === bg || e.target.dataset.x === 'cancel') { e.stopPropagation(); done(input ? null : false); } });
+    document.body.appendChild(bg);
+    setTimeout(() => (input ? f.v : f.querySelector('[type=submit]')).focus(), 30);
+  });
+}
+const askConfirm = (text, ok = 'Ja', cancel = 'Abbrechen') => dialog({ text, ok, cancel });
+const askText = (text, value = '') => dialog({ text, input: true, value, ok: 'Speichern' });
+
+// ---------------------------------------------------------------- Toast
+let toastTimer;
+function toast(msg, undoFn) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${msg}</span>${undoFn ? '<button data-action="undo">Rückgängig</button>' : ''}`;
+  ui.lastUndo = undoFn || null;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove('show'); ui.lastUndo = null; }, undoFn ? 5000 : 2600);
+}
+function snapshot() { const snap = JSON.stringify(data); return () => { data = JSON.parse(snap); commit(); toast('Rückgängig gemacht'); }; }
+
+// ---------------------------------------------------------------- Aktionen
+const actions = {
+  goto: el => navigate(el.dataset.tab),
+  undo: () => { const u = ui.lastUndo; $('#toast').classList.remove('show'); if (u) u(); },
+  'sync-now': () => { if (Sync.configured()) Sync.run(true); else { navigate('mehr'); setTimeout(sheetGithub, 50); } },
+  'sync-all': () => Sync.run(true),
+
+  // Vorrat
+  'pantry-sort': el => { ui.pantrySort = el.dataset.v; render(); },
+  'pantry-edit': el => sheetPantryEdit(el.dataset.id),
+  'pantry-add': el => sheetPantryAdd(el.dataset.cat),
+  'hh-dec': el => {
+    const items = data.pantry.filter(i => i.productId === el.dataset.id).sort((a, b) => a.addedAt.localeCompare(b.addedAt));
+    const it = items[0]; if (!it) return;
+    if (it.qty <= 1) removeRec('pantry', it.id); else it.qty = round(it.qty - 1, 3);
+    commit(it);
+  },
+  'hh-inc': el => {
+    const p = prod(el.dataset.id);
+    const it = data.pantry.filter(i => i.productId === p.id && i.unit === p.unit).pop();
+    if (it) { it.qty = round(it.qty + 1, 3); commit(it); }
+    else { const n = newPantryItem(p.id, 1, p.unit); data.pantry.push(n); commit(n); }
+  },
+  'hh-buy': el => { const p = prod(el.dataset.id); const s = addToShopping(p.id, 1, p.unit); commit(s); toast(`${esc(p.name)} auf der Einkaufsliste`); },
+  'exp-plus': el => { const f = el.closest('form'); f.expiresAt.value = addDays(f.expiresAt.value || today(), +el.dataset.n); },
+  'pantry-used': el => {
+    const undo = snapshot();
+    const i = data.pantry.find(x => x.id === el.dataset.id);
+    const name = prod(i.productId)?.name;
+    removeRec('pantry', i.id); closeSheet(); commit();
+    toast(`${esc(name)} aufgebraucht`, undo);
+  },
+  'pantry-rebuy': el => {
+    const i = data.pantry.find(x => x.id === el.dataset.id);
+    const s = addToShopping(i.productId, prod(i.productId)?.unit === i.unit ? i.qty : 1, i.unit);
+    closeSheet(); commit(s); toast(`${esc(prod(i.productId)?.name)} auf die Liste gesetzt`);
+  },
+
+  // Einkaufsliste
+  'toggle-check': el => {
+    const s = data.shopping.find(x => x.id === el.dataset.id); if (!s) return;
+    const p = prod(s.productId);
+    if (!s.checked) {
+      const item = newPantryItem(s.productId, s.qty, s.unit);
+      data.pantry.push(item);
+      s.checked = true; s.checkedAt = now(); s.pantryItemId = item.id;
+      if (navigator.vibrate) navigator.vibrate(15);
+      commit(s, item);
+      toast(`${esc(p.name)} → Vorrat (bis ${fmtDate(item.expiresAt)})`, () => { actions['toggle-check']({ dataset: { id: s.id } }); });
+    } else {
+      if (s.pantryItemId && data.pantry.find(x => x.id === s.pantryItemId)) removeRec('pantry', s.pantryItemId);
+      s.checked = false; delete s.checkedAt; delete s.pantryItemId;
+      commit(s);
+    }
+  },
+  'list-edit': el => sheetListEdit(el.dataset.id),
+  'list-delete': el => { const undo = snapshot(); removeRec('shopping', el.dataset.id); closeSheet(); commit(); toast('Entfernt', undo); },
+  'clear-done': () => { const undo = snapshot(); data.shopping.filter(s => s.checked).forEach(s => removeRec('shopping', s.id)); commit(); toast('Korb geleert – alles bleibt im Vorrat', undo); },
+  'quick-cat': el => { ui.quickCat = el.dataset.id; updateQuickInfo(); $('#quick-input')?.focus(); },
+
+  // Rezepte
+  'recipe-open': (el, ev) => { ev.stopPropagation(); ui.recipeSel = null; sheetRecipe(el.dataset.id); },
+  'recipe-new': () => sheetRecipeEdit(null),
+  'recipe-edit': el => sheetRecipeEdit(el.dataset.id),
+  factor: el => {
+    const steps = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10];
+    let idx = steps.indexOf(ui.recipeFactor); if (idx < 0) idx = 1;
+    idx = Math.max(0, Math.min(steps.length - 1, idx + +el.dataset.d));
+    ui.recipeFactor = steps[idx]; ui.recipeSel = null; renderRecipeSheet();
+  },
+  'recipe-to-list': () => {
+    const r = data.recipes.find(x => x.id === ui.recipeId);
+    const undo = snapshot();
+    const needs = recipeNeeds(r, ui.recipeFactor).filter(n => ui.recipeSel[n.p.id]);
+    for (const n of needs) {
+      const q = n.buy > 0 ? n.buy : n.need;
+      addToShopping(n.p.id, q, n.ing.unit, r.id);
+    }
+    closeSheet(); navigate('liste');
+    commit();
+    toast(`${needs.length} Zutaten für ${esc(r.name)} (×${ui.recipeFactor}) hinzugefügt`, undo);
+  },
+  'recipe-cooked': async () => {
+    const r = data.recipes.find(x => x.id === ui.recipeId);
+    if (!(await askConfirm(`${r.name} (×${ui.recipeFactor}) gekocht? Die Zutaten werden aus dem Vorrat abgezogen.`))) return;
+    const undo = snapshot();
+    const used = consumeRecipe(r, ui.recipeFactor);
+    closeSheet(); commit();
+    toast(used.length ? `Guten Appetit! ${used.length} Zutaten abgezogen` : 'Nichts davon war im Vorrat', undo);
+  },
+  'recipe-delete': async el => {
+    if (!(await askConfirm('Rezept löschen?'))) return;
+    const undo = snapshot(); removeRec('recipes', el.dataset.id); closeSheet(); commit(); toast('Rezept gelöscht', undo);
+  },
+  'ing-add': () => { $('#ing-rows').insertAdjacentHTML('beforeend', ui.ingRowTpl); $('#ing-rows .ing-edit:last-child input').focus(); },
+  'ing-del': el => el.closest('.ing-edit').remove(),
+
+  // Artikel & Kategorien
+  'product-edit': el => sheetProduct(el.dataset.id),
+  'product-delete': el => {
+    const id = el.dataset.id;
+    const usedIn = data.recipes.filter(r => r.ingredients.some(i => i.productId === id)).length + data.pantry.filter(i => i.productId === id).length + data.shopping.filter(s => s.productId === id).length;
+    if (usedIn) return toast('Wird noch im Vorrat, auf der Liste oder in Rezepten verwendet');
+    removeRec('products', id); closeSheet(); commit();
+  },
+  'cat-edit': el => sheetCategory(el.dataset.id),
+  'cat-new': () => sheetCategory(null),
+  'cat-delete': el => {
+    const id = el.dataset.id;
+    data.products.filter(p => p.categoryId === id).forEach(p => { p.categoryId = 'cat-sonst'; p.updatedAt = now(); });
+    removeRec('categories', id); closeSheet(); commit();
+  },
+
+  // Haushalte
+  'hh-menu': () => sheetHouseholds(),
+  'hh-switch': el => {
+    if (el.dataset.id === config.active) return closeSheet();
+    config.active = el.dataset.id; saveConfig();
+    data = loadHH(config.active) || emptyData('Haushalt'); migrate(data);
+    closeSheet(); render(); Sync.schedule(100);
+    toast(`Haushalt: ${esc(data.name)}`);
+  },
+  'hh-new': async () => {
+    const name = await askText('Name des Haushalts (z.B. „WG“, „Eltern“):'); if (!name) return;
+    const id = name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) + '-' + Math.random().toString(36).slice(2, 6);
+    const withSamples = await askConfirm('Mit Beispiel-Rezepten und -Artikeln starten?', 'Mit Beispielen', 'Leer starten');
+    const d = withSamples ? seedData(name) : emptyData(name);
+    if (withSamples) d.pantry = [];
+    saveHH(id, d);
+    config.households.push({ id, name }); config.active = id; saveConfig();
+    data = d; closeSheet(); render(); Sync.schedule(100);
+  },
+  'hh-rename': async () => { const n = await askText('Neuer Name:', data.name); if (!n) return; data.name = n; data.metaUpdatedAt = now(); commit(); },
+  'hh-delete': async () => {
+    if (!(await askConfirm(`„${data.name}“ von diesem Gerät entfernen?\n(Die Datei im GitHub-Repo bleibt erhalten.)`))) return;
+    localStorage.removeItem(HH_KEY(config.active));
+    config.households = config.households.filter(h => h.id !== config.active);
+    config.active = config.households[0].id; saveConfig();
+    data = loadHH(config.active); migrate(data); render();
+  },
+
+  // GitHub
+  'github-setup': () => sheetGithub(),
+  'github-disconnect': async () => {
+    if (!(await askConfirm('Sync trennen? Die Daten bleiben lokal und im Repo erhalten.'))) return;
+    config.github.token = ''; saveConfig(); Sync.set('off'); render();
+  },
+
+  // Daten
+  export: () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `vorrat-${config.active}-${today()}.json`; a.click();
+  },
+  import: () => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/json,.json';
+    inp.onchange = async () => {
+      try {
+        const d = JSON.parse(await inp.files[0].text()); migrate(d);
+        const undo = snapshot();
+        data = mergeData(data, d); commit(); toast('Importiert & zusammengeführt', undo);
+      } catch (e) { toast('Datei konnte nicht gelesen werden'); }
+    };
+    inp.click();
+  },
+  seed: async () => {
+    if (!(await askConfirm('Beispiel-Rezepte, -Artikel und -Vorrat hinzufügen?'))) return;
+    const undo = snapshot(); const s = seedData(data.name);
+    for (const c of COLLECTIONS) for (const r of s[c]) if (!data[c].find(x => x.id === r.id)) data[c].push(r);
+    commit(); toast('Beispieldaten geladen', undo);
+  },
+  wipe: async () => {
+    if (!(await askConfirm(`Alle Daten in „${data.name}“ löschen? (Kategorien bleiben)`))) return;
+    const undo = snapshot();
+    for (const c of ['products', 'pantry', 'recipes', 'shopping']) [...data[c]].forEach(r => removeRec(c, r.id));
+    commit(); toast('Haushalt geleert', undo);
+  },
+};
+
+// ---------------------------------------------------------------- Formulare
+const forms = {
+  'quick-add': f => {
+    const inp = $('#quick-input');
+    const { name, qty, unit } = parseQuick(inp.value);
+    if (!name) return;
+    const existed = !!prodByName(name);
+    const p = ensureProduct(name, existed ? null : ui.quickCat, unit);
+    const s = addToShopping(p.id, qty || 1, unit || p.unit);
+    inp.value = ''; ui.quickCat = null;
+    commit(s, existed ? null : p);
+    $('#quick-input')?.focus();
+    toast(`${esc(p.name)} ${existed ? '' : `(neu: ${esc(cat(p.categoryId).name)}) `}auf der Liste`);
+  },
+  'pantry-save': f => {
+    const i = data.pantry.find(x => x.id === f.dataset.id);
+    const q = num(f.qty.value);
+    if (q <= 0) { removeRec('pantry', i.id); closeSheet(); commit(); return; }
+    i.qty = q; i.unit = f.unit.value;
+    if (f.expiresAt.value) i.expiresAt = f.expiresAt.value;
+    closeSheet(); commit(i);
+  },
+  'pantry-add': f => {
+    const name = f.name.value.trim(); if (!name) return;
+    const existed = prodByName(name);
+    const p = ensureProduct(name, f.categoryId.value, f.unit.value);
+    if (!existed) { p.categoryId = f.categoryId.value; p.unit = f.unit.value; }
+    const item = newPantryItem(p.id, num(f.qty.value) || 1, f.unit.value, f.expiresAt.value);
+    if (f.opened.checked) setOpened(item, true);
+    data.pantry.push(item);
+    closeSheet(); commit(item, existed ? null : p);
+    toast(`${esc(p.name)} im Vorrat`);
+  },
+  'list-save': f => {
+    const s = data.shopping.find(x => x.id === f.dataset.id);
+    s.qty = num(f.qty.value) || 1; s.unit = f.unit.value;
+    const p = prod(s.productId);
+    if (p.categoryId !== f.categoryId.value) { p.categoryId = f.categoryId.value; p.updatedAt = now(); }
+    closeSheet(); commit(s);
+  },
+  'recipe-save': f => {
+    const ings = $$('.ing-edit', f).map(row => ({ name: $('[name=iname]', row).value.trim(), qty: num($('[name=iqty]', row).value), unit: $('[name=iunit]', row).value })).filter(x => x.name);
+    const touched = [];
+    const ingredients = ings.map(x => { const ex = prodByName(x.name); const p = ensureProduct(x.name, null, x.unit); if (!ex) touched.push(p); return { productId: p.id, qty: x.qty || 1, unit: x.unit }; });
+    let r = f.dataset.id ? data.recipes.find(x => x.id === f.dataset.id) : null;
+    if (!r) { r = { id: uid() }; data.recipes.push(r); }
+    Object.assign(r, { name: f.name.value.trim(), emoji: f.emoji.value.trim() || '🍽', servings: num(f.servings.value) || 1, ingredients, notes: f.notes.value });
+    closeSheet(); commit(r, ...touched);
+    sheetRecipe(r.id);
+  },
+  'product-save': f => {
+    const p = prod(f.dataset.id);
+    p.name = f.name.value.trim(); p.categoryId = f.categoryId.value; p.unit = f.unit.value;
+    p.shelfDays = f.shelfDays.value === '' ? undefined : num(f.shelfDays.value);
+    p.openedDays = f.openedDays.value === '' ? undefined : num(f.openedDays.value);
+    closeSheet(); commit(p);
+  },
+  'cat-save': f => {
+    let c = f.dataset.id ? data.categories.find(x => x.id === f.dataset.id) : null;
+    if (!c) { c = { id: 'cat-' + uid().slice(0, 8), order: data.categories.length + 1 }; data.categories.push(c); }
+    Object.assign(c, { name: f.name.value.trim(), emoji: f.emoji.value.trim() || '📦', shelfDays: num(f.shelfDays.value), openedDays: f.openedDays.value === '' ? undefined : num(f.openedDays.value) });
+    closeSheet(); commit(c);
+  },
+  'github-save': async f => {
+    const msg = $('#gh-msg');
+    config.github = { owner: f.owner.value.trim(), repo: f.repo.value.trim(), token: f.token.value.trim(), branch: f.branch.value.trim() || 'main', dir: f.dir.value.trim() || 'haushalte' };
+    saveConfig();
+    msg.textContent = 'Teste Verbindung…'; msg.style.color = '';
+    try {
+      await Sync.test();
+      msg.textContent = 'Verbunden ✓ Suche vorhandene Haushalte…';
+      const added = await Sync.discover();
+      await Sync.run(true);
+      if (Sync.state === 'error') throw new Error(Sync.msg);
+      closeSheet(); render();
+      toast(added ? `Verbunden – ${added} Haushalt(e) aus dem Repo geladen` : 'Verbunden & synchronisiert ✓');
+    } catch (e) {
+      msg.textContent = e.message; msg.style.color = 'var(--red)';
+    }
+  },
+};
+
+// ---------------------------------------------------------------- Events
+// Navigation über #hash, damit die Zurück-Geste am Handy funktioniert
+function navigate(tab) {
+  const h = tab === 'home' ? '' : tab;
+  if (location.hash.slice(1) === h) { ui.tab = tab; closeSheet(); render(); return; }
+  if (h) location.hash = h; else history.pushState(null, '', location.pathname + location.search), onHash();
+}
+function onHash() { ui.tab = location.hash.slice(1) || 'home'; closeSheet(); render(); scrollTo(0, 0); }
+window.addEventListener('hashchange', onHash);
+window.addEventListener('popstate', onHash);
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button][data-action]')) { e.preventDefault(); e.target.click(); }
+});
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const fn = actions[el.dataset.action];
+  if (fn) { e.preventDefault(); fn(el, e); }
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('[data-form]'); if (!f) return;
+  e.preventDefault();
+  forms[f.dataset.form]?.(f);
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset.input;
+  if (k === 'pantry-q') { ui.pantryQ = e.target.value; render(); }
+  else if (k === 'recipe-q') { ui.recipeQ = e.target.value; render(); }
+  else if (k === 'quick') updateQuickInfo();
+  else if (k === 'pa-name') updatePantryAddForm(e.target.form);
+  else if (k === 'ing-name') {
+    // Einheit des bekannten Artikels übernehmen
+    const p = prodByName(e.target.value);
+    if (p) { const sel = e.target.closest('.ing-edit').querySelector('[name=iunit]'); sel.value = p.unit; }
+  }
+});
+document.addEventListener('change', e => {
+  const t = e.target, k = t.dataset.change;
+  if (t.name === 'categoryId' && t.form?.dataset.form === 'pantry-add') { t.form.dataset.touchedCat = '1'; const p = prodByName(t.form.name.value); if (!p) t.form.expiresAt.value = addDays(today(), cat(t.value).shelfDays); }
+  if (!k) return;
+  if (k === 'toggle-open') {
+    const i = data.pantry.find(x => x.id === t.dataset.id);
+    setOpened(i, t.checked);
+    const f = t.form; f.expiresAt.value = i.expiresAt;
+    $('#open-hint').textContent = i.opened ? `offen – jetzt haltbar bis ${fmtDate(i.expiresAt)}` : `danach noch ${openedDays(prod(i.productId))} Tage haltbar`;
+    commit(i);
+  } else if (k === 'cat-days') {
+    const c = data.categories.find(x => x.id === t.dataset.id);
+    c[t.dataset.field] = t.value === '' ? undefined : num(t.value); commit(c);
+  } else if (k === 'warn-days') {
+    data.settings.warnDays = Math.max(0, num(t.value)); data.metaUpdatedAt = now(); commit();
+  } else if (k === 'notify') {
+    config.notify = t.checked; saveConfig();
+    if (t.checked && 'Notification' in window) Notification.requestPermission().then(p => { if (p !== 'granted') { config.notify = false; saveConfig(); render(); toast('Benachrichtigungen wurden im Browser blockiert'); } else notifyIfNeeded(true); });
+  } else if (k === 'recipe-sel') {
+    ui.recipeSel[t.dataset.id] = t.checked; renderRecipeSheet();
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+// ---------------------------------------------------------------- Benachrichtigungen
+async function notifyIfNeeded(force) {
+  if (!config.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!force && config.lastNotified === today()) return;
+  const urg = urgentItems();
+  if (!urg.length) return;
+  const body = urg.slice(0, 5).map(i => `${prod(i.productId)?.name} (${daysLabel(daysLeft(i)).big === 'heute' ? 'heute' : daysLeft(i) < 0 ? 'abgelaufen' : daysLeft(i) + ' T.'})`).join(', ');
+  const title = `${urg.length} ${urg.length === 1 ? 'Sache muss' : 'Sachen müssen'} bald weg`;
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) reg.showNotification(title, { body, icon: 'icon-192.png', tag: 'vorrat' });
+    else new Notification(title, { body, icon: 'icon-192.png' });
+    config.lastNotified = today(); saveConfig();
+  } catch (e) { console.warn(e); }
+}
+
+// ---------------------------------------------------------------- Start
+function init() {
+  ensureHousehold();
+  // abgehakte Einträge, die älter als 24 h sind, aufräumen
+  const old = data.shopping.filter(s => s.checked && now() - (s.checkedAt || 0) > 86400000);
+  old.forEach(s => removeRec('shopping', s.id));
+  if (old.length) saveHH(config.active, data);
+  render();
+  Sync.set(Sync.configured() ? 'ok' : 'off');
+  if (Sync.configured()) Sync.run(true);
+  notifyIfNeeded();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { render(); Sync.schedule(200); notifyIfNeeded(); } });
+  window.addEventListener('online', () => Sync.schedule(200));
+  setInterval(() => { if (document.visibilityState === 'visible') Sync.schedule(0); }, 60000);
+  // Änderungen aus einem anderen Tab übernehmen
+  window.addEventListener('storage', e => { if (e.key === HH_KEY(config.active) && e.newValue) { data = JSON.parse(e.newValue); migrate(data); render(); } });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+}
+init();

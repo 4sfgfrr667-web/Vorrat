@@ -1,1 +1,44 @@
-# Vorrat
+# 🧺 Vorrat & Einkauf
+
+Web-App für Vorrat, Haltbarkeit, Rezepte und Einkaufsliste. Läuft im Browser auf Laptop und Handy, lässt sich als App auf den Homescreen legen und synchronisiert über ein privates GitHub-Repo.
+
+## Funktionen
+- **Vorrat** mit Kaufdatum, Ablaufdatum, Frische-Balken und Ampel (dringend / bald / ok)
+- **Kategorien mit Standard-Haltbarkeit** („zu“ und „offen“), pro Artikel überschreibbar
+- **Angebrochen-Schalter**: z.B. Konserve 18 Monate → nach dem Öffnen 5 Tage
+- **Rezepte** mit Zutaten; **Vorschläge**, die Sachen nutzen, die bald ablaufen
+- **Portionen ×0,5 bis ×10**, Fehlendes landet auf der Liste (abzüglich Vorrat und dem, was schon draufsteht; Dosen/Stück werden aufgerundet)
+- **„Gekocht“** zieht die Zutaten aus dem Vorrat ab (das Älteste zuerst)
+- **Schnelleingabe** auf der Liste: „2 l Milch“, „Paprika 3“; neue Artikel bekommen eine geratene Kategorie
+- **Abhaken → landet automatisch im Vorrat** mit passendem Ablaufdatum (mit Rückgängig)
+- **Mehrere Haushalte**, jeder als eigene Datei im Repo
+- Funktioniert **offline**, Benachrichtigung einmal am Tag, wenn etwas weg muss
+
+## Einrichten (einmalig, ca. 10 Minuten)
+
+Du brauchst **zwei Repos**:
+
+| Repo | Sichtbarkeit | Inhalt |
+|---|---|---|
+| `vorrat` | öffentlich | dieser Code, wird per GitHub Pages zur Webseite |
+| `vorrat-daten` | **privat** | deine Daten (`haushalte/*.json`) |
+
+Das App-Repo muss öffentlich sein, weil GitHub Pages bei privaten Repos ein kostenpflichtiges Konto braucht. Im App-Repo liegen keine Daten.
+
+1. **App-Repo** `vorrat` anlegen und alle Dateien aus diesem Ordner hochladen („Add file → Upload files“).
+2. Dort: **Settings → Pages → Source: Deploy from a branch → `main` / root → Save**. Nach ca. 1 Minute läuft die App unter `https://DEINNAME.github.io/vorrat/`.
+3. **Daten-Repo** `vorrat-daten` als **privat** anlegen (ein leeres Repo mit README genügt).
+4. **Token erstellen:** https://github.com/settings/personal-access-tokens/new
+   - Repository access: *Only select repositories* → `vorrat-daten`
+   - Permissions → Repository → **Contents: Read and write**
+   - Ablauf zum Beispiel 1 Jahr
+5. App öffnen → **Mehr → Sync → Verbinden** → Benutzername, `vorrat-daten`, Token eingeben.
+6. **Am Handy:** die Seite öffnen → Teilen → „Zum Home-Bildschirm“ (iPhone) bzw. „App installieren“ (Android) → dort ebenfalls verbinden. Die Haushalte werden aus dem Repo geladen.
+
+**Teilen mit anderen Personen:** Füge sie im Daten-Repo als Collaborator hinzu. Danach erstellen sie ihren eigenen Token und verbinden sich.
+
+## Wie der Sync funktioniert
+Jeder Haushalt ist eine JSON-Datei im Daten-Repo. Die App speichert alles sofort lokal und synchronisiert etwa 1,5 Sekunden nach jeder Änderung, beim Öffnen und jede Minute. Wenn zwei Geräte gleichzeitig etwas ändern, werden die Änderungen pro Eintrag zusammengeführt (die neueste gewinnt). Jede Änderung erscheint als Commit, damit hast du automatisch einen Verlauf und ein Backup.
+
+## Weiterentwickeln
+Es gibt kein Build-Tool, es sind nur `index.html`, `style.css` und `app.js`. Zum lokalen Testen: `python3 -m http.server`, dann http://localhost:8000 öffnen. Nach Änderungen in `sw.js` die `VERSION` erhöhen, damit Handys die neue Version laden.
