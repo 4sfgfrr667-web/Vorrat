@@ -484,6 +484,12 @@ function itemValue(i) {
   return estPrice(i.productId, i.qty, i.unit);
 }
 const monthKey = d => d.slice(0, 7);
+/** Wert von Weggeworfenem: gespeicherter Wert, sonst mit heutigem Preis geschätzt */
+function wasteValue(x) {
+  if (x.value != null && x.value > 0) return { v: x.value, est: false };
+  const e = estPrice(x.productId, x.qty, x.unit);
+  return e != null ? { v: e, est: true } : { v: 0, est: false, unknown: true };
+}
 /** „2,49 €/kg“, „0,99 €/Dose“ */
 function priceTag(productId) {
   const up = unitPrice(productId); if (!up) return '';
@@ -807,7 +813,8 @@ function viewMoney() {
   const monthName = k => parseYmd(k + '-01').toLocaleDateString('de-AT', { month: 'long', year: 'numeric' });
   const spent = k => data.purchases.filter(x => monthKey(x.date) === k).reduce((a, x) => a + (x.price || 0), 0);
   const wasted = k => data.waste.filter(x => monthKey(x.date) === k);
-  const wNow = wasted(m), wSum = wNow.reduce((a, x) => a + (x.value || 0), 0);
+  const wNow = wasted(m), wSum = wNow.reduce((a, x) => a + wasteValue(x).v, 0);
+  const wEst = wNow.some(x => wasteValue(x).est), wUnknown = wNow.filter(x => wasteValue(x).unknown).length;
   const noPrice = data.purchases.filter(x => monthKey(x.date) === m && !x.price).length;
   // nach Kategorie
   const byCat = {};
@@ -816,18 +823,18 @@ function viewMoney() {
   const maxC = Math.max(1, ...cats.map(c => c[1]));
   // meist weggeworfen
   const wt = {};
-  for (const x of data.waste) { const k = x.productId; wt[k] = wt[k] || { n: 0, v: 0 }; wt[k].n++; wt[k].v += x.value || 0; }
+  for (const x of data.waste) { const k = x.productId; wt[k] = wt[k] || { n: 0, v: 0, unknown: 0 }; const wv = wasteValue(x); wt[k].n++; wt[k].v += wv.v; if (wv.unknown) wt[k].unknown++; }
   const topW = Object.entries(wt).sort((a, b) => b[1].v - a[1].v || b[1].n - a[1].n).slice(0, 5);
   // Rezepte pro Portion
   const rc = data.recipes.map(r => ({ r, c: recipeCost(r) })).filter(x => x.c.known && x.c.known === x.c.counted).sort((a, b) => a.c.total / a.r.servings - b.c.total / b.r.servings);
   return `<div class="view-head"><div><h1>Ausgaben</h1><p>${monthName(m)}</p></div></div>
     <div class="money-grid">
       <div class="card stat"><small>Ausgegeben</small><b>${money(spent(m))}</b><span>${monthName(prev).split(' ')[0]}: ${money(spent(prev))}</span></div>
-      <div class="card stat ${wSum > 0 ? 'bad' : ''}"><small>Weggeworfen</small><b>${money(wSum)}</b><span>${wNow.length} ${wNow.length === 1 ? 'Sache' : 'Sachen'}</span></div>
+      <div class="card stat ${wSum > 0 ? 'bad' : ''}"><small>Weggeworfen</small><b>${money(wSum)}</b><span>${wNow.length} ${wNow.length === 1 ? 'Sache' : 'Sachen'}${wEst ? ' · teils geschätzt' : ''}${wUnknown ? ` · ${wUnknown} ohne Preis` : ''}</span></div>
     </div>
     ${noPrice ? `<p class="hint" style="margin:10px 4px 0">${noPrice} Einkäufe diesen Monat ohne Preis – trag ihn beim Abhaken im Korb ein, dann wird die Schätzung genauer.</p>` : ''}
     ${cats.length ? `<div class="section-title"><span>Nach Kategorie</span></div><div class="card set" style="padding:12px 16px">${cats.map(([c, v]) => `<div class="bar-row"><span>${cat(c).emoji} ${esc(cat(c).name)}</span><div class="bar"><i style="width:${(v / maxC) * 100}%"></i></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}
-    ${topW.length ? `<div class="section-title"><span>Am häufigsten weggeworfen</span></div><div class="card set">${topW.map(([pid, x]) => `<div class="set-row"><span>${cat(prod(pid)?.categoryId).emoji}</span><div class="grow"><b>${esc(prod(pid)?.name || '?')}</b><div class="hint">${x.n}× weggeworfen</div></div><b>${x.v ? money(x.v) : ''}</b></div>`).join('')}</div>` : ''}
+    ${topW.length ? `<div class="section-title"><span>Am häufigsten weggeworfen</span></div><div class="card set">${topW.map(([pid, x]) => `<div class="set-row"><span>${cat(prod(pid)?.categoryId).emoji}</span><div class="grow"><b>${esc(prod(pid)?.name || '?')}</b><div class="hint">${x.n}× weggeworfen${x.unknown ? ` · ${x.unknown}× ohne Preis` : ''}</div></div><b>${x.v ? money(x.v) : ''}</b></div>`).join('')}</div>` : ''}
     ${rc.length ? `<div class="section-title"><span>Rezepte – Kosten pro Portion</span></div><div class="card set">${rc.map(x => `<div class="set-row click" data-action="recipe-open" data-id="${x.r.id}"><span>${x.r.emoji || '🍽'}</span><b class="grow">${esc(x.r.name)}</b><b>${money(x.c.total / x.r.servings)}</b></div>`).join('')}</div>` : ''}
     ${!data.purchases.some(x => x.price) && !data.waste.length ? `<div class="empty card" style="margin-top:16px"><span class="big">💶</span>Noch keine Preise.<br>Wenn du auf der Einkaufsliste etwas abhakst, kannst du im Korb den Preis eintragen. Daraus lernt die App deine Durchschnittspreise.</div>` : ''}`;
 }
