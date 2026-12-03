@@ -1,0 +1,104 @@
+[
+  {
+    "id": "r-spinatknoedel",
+    "name": "Spinatknödel",
+    "emoji": "🥬",
+    "portionen": 3,
+    "zutaten": [
+      { "name": "Knödelbrot", "menge": 500, "einheit": "g", "kategorie": "Brot & Backwaren" },
+      { "name": "Milch", "menge": 250, "einheit": "ml", "kategorie": "Leicht verderblich" },
+      { "name": "Eier", "menge": 4, "einheit": "Stk", "kategorie": "Leicht verderblich" },
+      { "name": "Käse", "menge": 100, "einheit": "g", "kategorie": "Milchprodukte & Käse" },
+      { "name": "Passierter Spinat", "menge": 500, "einheit": "g", "kategorie": "Tiefkühl" },
+      { "name": "Butter", "menge": 160, "einheit": "g", "kategorie": "Milchprodukte & Käse" },
+      { "name": "Zwiebeln", "menge": 2, "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Knoblauch", "menge": 6, "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Parmesan", "einheit": "g", "kategorie": "Milchprodukte & Käse" },
+      { "name": "Salz", "einheit": "Pkg", "kategorie": "Gewürze & Saucen", "optional": true }
+    ],
+    "zubereitung": "Für 3 Sportsfreunde.\nOriginal-Mengen: 240 g Zwiebeln (≈ 2 Stück, kp warum in Gramm), 30 g Knoblauch (≈ 6 Zehen), 100 g geilo Käse (gerne auch mehr), 160 g Butter + extra.\nSpinat: passiert, oder einfach selber kochen und zerschneiden.\n\n1. Semmel in Würfel schneiden.\n2. Warme Milch und Eier reingeben und salzen.\n3. Käse und Spinat rein (darauf achten, dass der Spinat möglichst abgetropft ist, eventuell auch in einem Sieb ausdrücken).\n4. Zwiebeln und Butter in der Pfanne anschwitzen und gegen Ende Knoblauch dazugeben.\n5. Das jetzt heiß dazugeben (auf Fingerchen aufpassen, es ist heiß!).\n6. Knödel formen und 25 min dampfgaren (ich tu die immer in ein Sieb über kochendem Wasser und Deckel zu).\n7. Mit brauner Butter und Parmesan servieren."
+  },
+  {
+    "id": "r-reis-quinoa-bowl",
+    "name": "Reis-Quinoa-Bowl",
+    "emoji": "🥗",
+    "portionen": 2,
+    "zutaten": [
+      { "name": "Sushi-Reis", "einheit": "g", "kategorie": "Trockenwaren & Nudeln" },
+      { "name": "Gemischtes Quinoa", "einheit": "g", "kategorie": "Trockenwaren & Nudeln" },
+      { "name": "Sesamsoße", "einheit": "Flasche", "kategorie": "Gewürze & Saucen" },
+      { "name": "Avocado", "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Deli Tofu", "einheit": "Pkg", "kategorie": "Milchprodukte & Käse" },
+      { "name": "Erdnüsse oder Cashews", "einheit": "g", "kategorie": "Trockenwaren & Nudeln" },
+      { "name": "Edamame", "einheit": "g", "kategorie": "Tiefkühl" },
+      { "name": "Sesam", "einheit": "g", "kategorie": "Trockenwaren & Nudeln", "optional": true },
+      { "name": "Rotkohl", "einheit": "Stk", "kategorie": "Obst & Gemüse", "optional": true },
+      { "name": "Mango", "einheit": "Stk", "kategorie": "Obst & Gemüse", "optional": true },
+      { "name": "Karotten", "einheit": "Stk", "kategorie": "Obst & Gemüse", "optional": true },
+      { "name": "Paprika", "einheit": "Stk", "kategorie": "Obst & Gemüse", "optional": true },
+      { "name": "Gurke", "einheit": "Stk", "kategorie": "Obst & Gemüse", "optional": true },
+      { "name": "Veganer Lachs", "einheit": "Pkg", "kategorie": "Leicht verderblich", "optional": true }
+    ],
+    "zubereitung": "Toppings essenziell: Sesamsoße, Avocado, Deli Tofu, Erdnüsse oder Cashews (angebraten), Edamame.\nWürdige Add-ons: Sesam, Rotkohl, Mango, Karotte, Paprika, Gurke, veganer Lachs.\n\nKriegste wohl selber hin."
+  },
+  {
+    "id": "r-pilz-nuggets",
+    "name": "Pilz-Nuggets",
+    "emoji": "🍄",
+    "portionen": 3,
+    "zutaten": [
+      { "name": "Enoki-Pilze", "menge": 600, "einheit": "g", "kategorie": "Obst & Gemüse" },
+      { "name": "Mehl", "menge": 120, "einheit": "g", "kategorie": "Trockenwaren & Nudeln" },
+      { "name": "Maisstärke", "menge": 60, "einheit": "g", "kategorie": "Trockenwaren & Nudeln" },
+      { "name": "Chiliflocken", "menge": 2, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Knoblauch", "menge": 6, "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Zwiebeln", "menge": 0.25, "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Oregano", "menge": 2, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Paprikapulver", "menge": 2, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Pfeffer", "menge": 1, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Sprudel", "menge": 350, "einheit": "ml", "kategorie": "Getränke" },
+      { "name": "Salz", "einheit": "Pkg", "kategorie": "Gewürze & Saucen", "optional": true },
+      { "name": "Mayo", "menge": 4, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Crispy Chili", "menge": 1, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Ingwer", "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Limette", "menge": 0.5, "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Sojasoße", "menge": 1, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Schwarzer Sesam", "menge": 1, "einheit": "TL", "kategorie": "Gewürze & Saucen" },
+      { "name": "Frühlingszwiebeln", "einheit": "Bund", "kategorie": "Obst & Gemüse" },
+      { "name": "Öl zum Frittieren", "einheit": "Flasche", "kategorie": "Gewürze & Saucen", "optional": true }
+    ],
+    "zubereitung": "Für 3.\n\nMarinade: 120 g Mehl, 60 g Maisstärke, 1 TL Chiliflocken, 4 Knoblauchzehen, ¼ Zwiebel, 2 TL Oregano, 2 TL Paprikapulver, 1 TL Pfeffer, 350 ml Sprudel, Salz.\nDip: 4 TL Mayo, 1 TL Crispy Chili, 2 Zehen Knoblauch, 1 Fingerkuppe Ingwer, ½ Limette, 1 TL Sojasoße, 1 TL Chiliflocken, 1 TL schwarzer Sesam, 2 TL Frühlingszwiebel.\n\n1. Bei den Pilzen die braunen Enden abschneiden.\n2. Alles zusammen mixen und Wasser hinzufügen, bis die Marinade die Konsistenz von Pfannkuchenteig hat.\n3. Pilze von beiden Seiten marinieren und frittieren.\n4. Dip anrühren, Sesam und Frühlingszwiebeln als Deko."
+  },
+  {
+    "id": "r-pilz-risotto",
+    "name": "Pilz-Risotto",
+    "emoji": "🍚",
+    "portionen": 4,
+    "zutaten": [
+      { "name": "Pilze", "menge": 500, "einheit": "g", "kategorie": "Obst & Gemüse" },
+      { "name": "Butter", "menge": 100, "einheit": "g", "kategorie": "Milchprodukte & Käse" },
+      { "name": "Zwiebeln", "menge": 2, "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Knoblauch", "menge": 4, "einheit": "Stk", "kategorie": "Obst & Gemüse" },
+      { "name": "Risottoreis", "menge": 400, "einheit": "g", "kategorie": "Trockenwaren & Nudeln" },
+      { "name": "Gemüsebrühe", "menge": 1, "einheit": "l", "kategorie": "Gewürze & Saucen" },
+      { "name": "Parmesan", "einheit": "g", "kategorie": "Milchprodukte & Käse" },
+      { "name": "Frische Petersilie", "einheit": "Bund", "kategorie": "Obst & Gemüse" },
+      { "name": "Olivenöl", "einheit": "Flasche", "kategorie": "Gewürze & Saucen", "optional": true }
+    ],
+    "zubereitung": "Original: 2 Tassen Risottoreis (≈ 400 g).\n\n1. Pilze in Scheiben schneiden und mit Olivenöl in der Pfanne anbraten.\n2. Mit Pfeffer, Salz und Petersilie würzen und zur Seite stellen.\n3. Butter, Zwiebel, Knoblauch in die Pfanne.\n4. Reis hinzugeben und anschwitzen.\n5. 1 l Gemüsebrühe hinzugeben.\n6. Ständig rühren und wenn nötig mehr Wasser.\n7. Pilze rein.\n8. Viel Parmesan und eventuell mehr Butter."
+  },
+  {
+    "id": "r-kaiserschmarrn",
+    "name": "Kaiserschmarrn",
+    "emoji": "🥞",
+    "portionen": 2,
+    "zutaten": [
+      { "name": "Eier", "menge": 3, "einheit": "Stk", "kategorie": "Leicht verderblich" },
+      { "name": "Milch", "menge": 300, "einheit": "ml", "kategorie": "Leicht verderblich" },
+      { "name": "Mehl", "menge": 60, "einheit": "g", "kategorie": "Trockenwaren & Nudeln" },
+      { "name": "Butter", "einheit": "g", "kategorie": "Milchprodukte & Käse" },
+      { "name": "Zucker", "einheit": "g", "kategorie": "Trockenwaren & Nudeln" }
+    ],
+    "zubereitung": "Von Jo. Original: 3 gehäufte Esslöffel Mehl (≈ 60 g).\n\n1. Bissl Butter rein, auf niedriger Stufe, bis es brutzelt.\n2. Dann Teig rein.\n3. Deckel drauf und auf niedriger Stufe so lange ziehen lassen, bis alles fest ist.\n4. Umdrehen und bissl warten, alles zerreißen und rausnehmen.\n5. Butter und Zucker karamellisieren und den Schmarrn darin knackig anbraten."
+  }
+]

@@ -429,13 +429,20 @@ const suggestions = () => data.recipes.map(r => ({ r, s: scoreRecipe(r) })).filt
 function recipeNeeds(r, factor) {
   return r.ingredients.map(ing => {
     const p = prod(ing.productId);
-    const need = round(ing.qty * factor, 3);
     const have = haveQty(ing.productId, ing.unit);
+    if (!ing.qty) {
+      // „nach Bedarf“: keine Menge – reicht, wenn irgendwas davon daheim oder auf der Liste ist
+      const any = data.pantry.some(i => i.productId === ing.productId);
+      const listed = data.shopping.some(s => !s.checked && s.productId === ing.productId);
+      const buyUnit = COUNT_UNITS.includes(ing.unit) ? ing.unit : 'Pkg';
+      return { ing, p, need: 0, have, any, onList: listed ? 1 : 0, buy: any || listed ? 0 : 1, buyUnit, free: true };
+    }
+    const need = round(ing.qty * factor, 3);
     const onList = data.shopping.filter(s => !s.checked && s.productId === ing.productId && compatible(s.unit, ing.unit))
       .reduce((a, s) => a + fromBase(toBase(s.qty, s.unit), ing.unit), 0);
     let buy = Math.max(0, round(need - have.qty - onList, 3));
     if (COUNT_UNITS.includes(ing.unit) && buy > 0) buy = Math.ceil(buy - 0.001); // keine halben Dosen kaufen
-    return { ing, p, need, have, onList: round(onList, 3), buy };
+    return { ing, p, need, have, onList: round(onList, 3), buy, buyUnit: ing.unit };
   }).filter(x => x.p);
 }
 function addToShopping(productId, qty, unit, recipeId) {
@@ -874,7 +881,7 @@ function renderRecipeSheet() {
   const r = data.recipes.find(x => x.id === ui.recipeId); if (!r) return closeSheet();
   const f = ui.recipeFactor;
   const needs = recipeNeeds(r, f);
-  ui.recipeSel = ui.recipeSel && ui.recipeSelFor === `${r.id}:${f}` ? ui.recipeSel : Object.fromEntries(needs.map(n => [n.p.id, n.buy > 0]));
+  ui.recipeSel = ui.recipeSel && ui.recipeSelFor === `${r.id}:${f}` ? ui.recipeSel : Object.fromEntries(needs.map(n => [n.p.id, n.buy > 0 && !n.ing.optional]));
   ui.recipeSelFor = `${r.id}:${f}`;
   const count = needs.filter(n => ui.recipeSel[n.p.id]).length;
   const s = scoreRecipe(r);
@@ -888,12 +895,19 @@ function renderRecipeSheet() {
     <div class="card" style="padding:4px 14px">
       ${needs.map(n => {
         let st, cls;
+        const opt = n.ing.optional ? ' <span class="tag">optional</span>' : '';
+        if (n.free) {
+          st = n.any ? 'daheim' : n.onList ? 'steht schon auf der Liste' : 'fehlt'; cls = n.any || n.onList ? 'ok-t' : 'miss-t';
+          return `<label class="ing"><input type="checkbox" data-change="recipe-sel" data-id="${n.p.id}" ${ui.recipeSel[n.p.id] ? 'checked' : ''}>
+          <div class="grow"><div class="ing-name">${esc(n.p.name)} <span class="muted" style="font-weight:400">· nach Bedarf</span>${opt}</div><div class="ing-status ${cls}">${st}</div></div>
+          <div class="ing-buy">${n.buy > 0 ? '+ ' + fmtQty(1, n.buyUnit) : ''}</div></label>`;
+        }
         if (n.buy <= 0 && n.have.qty >= n.need) { st = `daheim: ${fmtQty(n.have.qty, n.ing.unit)}`; cls = 'ok-t'; }
         else if (n.buy <= 0 && n.onList > 0) { st = `steht schon auf der Liste (${fmtQty(n.onList, n.ing.unit)})`; cls = 'ok-t'; }
         else if (n.have.qty > 0 || n.onList > 0) { st = `daheim ${fmtQty(n.have.qty, n.ing.unit)}${n.onList ? `, auf Liste ${fmtQty(n.onList, n.ing.unit)}` : ''} – fehlt ${fmtQty(n.buy, n.ing.unit)}`; cls = 'part-t'; }
         else { st = n.have.other.length ? `daheim: ${n.have.other.join(', ')} (andere Einheit – prüfen)` : 'fehlt'; cls = n.have.other.length ? 'part-t' : 'miss-t'; }
         return `<label class="ing"><input type="checkbox" data-change="recipe-sel" data-id="${n.p.id}" ${ui.recipeSel[n.p.id] ? 'checked' : ''}>
-          <div class="grow"><div class="ing-name">${esc(n.p.name)} <span class="muted" style="font-weight:400">· ${fmtQty(n.need, n.ing.unit)}</span></div><div class="ing-status ${cls}">${st}</div></div>
+          <div class="grow"><div class="ing-name">${esc(n.p.name)} <span class="muted" style="font-weight:400">· ${fmtQty(n.need, n.ing.unit)}</span>${opt}</div><div class="ing-status ${cls}">${st}</div></div>
           <div class="ing-buy">${n.buy > 0 ? '+ ' + fmtQty(n.buy, n.ing.unit) : n.have.other.length ? '+ ' + fmtQty(n.need, n.ing.unit) : ''}</div></label>`;
       }).join('')}
     </div>
@@ -907,7 +921,7 @@ function sheetRecipeEdit(id) {
   const r = id ? data.recipes.find(x => x.id === id) : { name: '', emoji: '🍽', servings: 2, ingredients: [], notes: '' };
   const rows = r.ingredients.map(i => ({ name: prod(i.productId)?.name || '', qty: i.qty, unit: i.unit }));
   if (!rows.length) rows.push({ name: '', qty: '', unit: 'Stk' }, { name: '', qty: '', unit: 'Stk' });
-  const row = x => `<div class="ing-edit"><input class="input" name="iname" list="dl-products" placeholder="Zutat" value="${esc(x.name)}" data-input="ing-name"><input class="input" name="iqty" inputmode="decimal" placeholder="Menge" value="${x.qty === '' ? '' : round(x.qty, 3)}">${unitSelect('iunit', x.unit).replace('class="input"', 'class="input"')}<button type="button" class="icon-btn" data-action="ing-del">✕</button></div>`;
+  const row = x => `<div class="ing-edit"><input class="input" name="iname" list="dl-products" placeholder="Zutat" value="${esc(x.name)}" data-input="ing-name"><input class="input" name="iqty" inputmode="decimal" placeholder="n. B." value="${x.qty === '' || !x.qty ? '' : round(x.qty, 3)}">${unitSelect('iunit', x.unit).replace('class="input"', 'class="input"')}<button type="button" class="icon-btn" data-action="ing-del">✕</button></div>`;
   ui.ingRowTpl = row({ name: '', qty: '', unit: 'Stk' });
   openSheet(`
     <div class="sheet-head"><h2>${id ? 'Rezept bearbeiten' : 'Neues Rezept'}</h2></div>
@@ -1092,8 +1106,9 @@ const actions = {
     const undo = snapshot();
     const needs = recipeNeeds(r, ui.recipeFactor).filter(n => ui.recipeSel[n.p.id]);
     for (const n of needs) {
-      const q = n.buy > 0 ? n.buy : n.need;
-      addToShopping(n.p.id, q, n.ing.unit, r.id);
+      if (n.free) addToShopping(n.p.id, 1, n.buyUnit, r.id);
+      else if (n.buy > 0) addToShopping(n.p.id, n.buy, n.buyUnit, r.id);
+      else addToShopping(n.p.id, n.need, n.ing.unit, r.id);
     }
     closeSheet(); navigate('liste');
     commit();
@@ -1136,7 +1151,7 @@ const actions = {
     if (el.dataset.id === config.active) return closeSheet();
     config.active = el.dataset.id; saveConfig();
     data = loadHH(config.active) || emptyData('Haushalt'); migrate(data);
-    closeSheet(); render(); Sync.schedule(100);
+    closeSheet(); render(); Sync.schedule(100); importRecipeFile();
     toast(`Haushalt: ${esc(data.name)}`);
   },
   'hh-new': async () => {
@@ -1147,7 +1162,7 @@ const actions = {
     if (withSamples) d.pantry = [];
     saveHH(id, d);
     config.households.push({ id, name }); config.active = id; saveConfig();
-    data = d; closeSheet(); render(); Sync.schedule(100);
+    data = d; closeSheet(); render(); Sync.schedule(100); importRecipeFile();
   },
   'hh-rename': async () => { const n = await askText('Neuer Name:', data.name); if (!n) return; data.name = n; data.metaUpdatedAt = now(); commit(); },
   'hh-delete': async () => {
@@ -1238,8 +1253,12 @@ const forms = {
   'recipe-save': f => {
     const ings = $$('.ing-edit', f).map(row => ({ name: $('[name=iname]', row).value.trim(), qty: num($('[name=iqty]', row).value), unit: $('[name=iunit]', row).value })).filter(x => x.name);
     const touched = [];
-    const ingredients = ings.map(x => { const ex = prodByName(x.name); const p = ensureProduct(x.name, null, x.unit); if (!ex) touched.push(p); return { productId: p.id, qty: x.qty || 1, unit: x.unit }; });
-    let r = f.dataset.id ? data.recipes.find(x => x.id === f.dataset.id) : null;
+        let r = f.dataset.id ? data.recipes.find(x => x.id === f.dataset.id) : null;
+    const ingredients = ings.map(x => {
+      const ex = prodByName(x.name); const p = ensureProduct(x.name, null, x.unit); if (!ex) touched.push(p);
+      const old = r?.ingredients.find(i => i.productId === p.id);
+      return { productId: p.id, qty: x.qty || 0, unit: x.unit, ...(old?.optional ? { optional: true } : {}) };
+    });
     if (!r) { r = { id: uid() }; data.recipes.push(r); }
     Object.assign(r, { name: f.name.value.trim(), emoji: f.emoji.value.trim() || '🍽', servings: num(f.servings.value) || 1, ingredients, notes: f.notes.value });
     closeSheet(); commit(r, ...touched);
@@ -1354,6 +1373,55 @@ async function notifyIfNeeded(force) {
   } catch (e) { console.warn(e); }
 }
 
+// ---------------------------------------------------------------- Rezepte aus rezepte.json (im App-Repo)
+// Neue oder geänderte Rezepte aus der Datei werden übernommen. Im App gelöschte Rezepte kommen nicht zurück.
+const slug = s => s.toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const catByName = n => n && data.categories.find(c => norm(c.name) === norm(n))?.id;
+async function importRecipeFile() {
+  let list;
+  try { const r = await fetch('rezepte.json', { cache: 'no-cache' }); if (!r.ok) return; list = await r.json(); } catch (e) { return; }
+  if (!Array.isArray(list)) list = list.rezepte || [];
+  data.importedRecipes = data.importedRecipes || {};
+  const touched = [];
+  let changed = false;
+  for (const x of list) {
+    if (!x || !x.name) continue;
+    const id = x.id || 'r-' + slug(x.name);
+    const h = JSON.stringify(x);
+    if (data.importedRecipes[id] === h) continue;
+    data.importedRecipes[id] = h; changed = true;
+    if (data.deleted[id] && !(data.fileRemoved || {})[id]) continue; // in der App gelöscht → nicht zurückholen
+    if (data.fileRemoved) delete data.fileRemoved[id];
+    const ingredients = (x.zutaten || []).filter(z => z && z.name).map(z => {
+      const unit = UNITS.includes(z.einheit) ? z.einheit : (UNIT_ALIASES[norm(z.einheit)] || 'Stk');
+      const ex = prodByName(z.name);
+      const p = ensureProduct(z.name, catByName(z.kategorie) || null, unit);
+      if (!ex) touched.push(p);
+      return { productId: p.id, qty: z.menge == null || z.menge === '' ? 0 : num(z.menge), unit, ...(z.optional ? { optional: true } : {}) };
+    });
+    let r = data.recipes.find(r => r.id === id);
+    if (!r) { r = { id }; data.recipes.push(r); }
+    Object.assign(r, { name: x.name, emoji: x.emoji || '🍽', servings: num(x.portionen) || 2, ingredients, notes: x.zubereitung || '' });
+    touched.push(r);
+  }
+  // Rezepte, die aus der Datei entfernt wurden, auch in der App entfernen
+  const fileIds = new Set(list.filter(x => x && x.name).map(x => x.id || 'r-' + slug(x.name)));
+  for (const id of Object.keys(data.importedRecipes)) {
+    if (fileIds.has(id)) continue;
+    delete data.importedRecipes[id]; changed = true;
+    if (data.recipes.find(r => r.id === id)) { removeRec('recipes', id); data.fileRemoved = { ...(data.fileRemoved || {}), [id]: true }; }
+  }
+  // Artikel, die nur durch eine alte Version der Datei entstanden sind und nirgends mehr vorkommen, aufräumen
+  const used = new Set([...data.recipes.flatMap(r => r.ingredients.map(i => i.productId)), ...data.pantry.map(i => i.productId), ...data.shopping.map(s => s.productId)]);
+  const OLD = ['Blattspinat (TK)', 'Quinoa', 'Kichererbsen', 'Sojasauce', 'Hokkaido-Kürbis', 'Ingwer', 'Gemüsebrühe', 'Kürbiskernöl', 'Kräuterseitlinge', 'Panko', 'Sonnenblumenöl', 'Champignons', 'Weißwein', 'Limette', 'Sesam', 'Avocado', 'Gurke', 'Karotten', 'Eier', 'Milch', 'Mehl', 'Butter', 'Parmesan', 'Knödelbrot', 'Risottoreis', 'Paprikapulver'];
+  if (!data.cleanedOld) {
+    for (const p of [...data.products]) if (!p.id.startsWith('p-') && OLD.includes(p.name) && !used.has(p.id)) removeRec('products', p.id);
+    data.cleanedOld = true; changed = true;
+  }
+  if (touched.length) commit(...touched);
+  else if (changed) commit();
+}
+
 // ---------------------------------------------------------------- Start
 function init() {
   ensureHousehold();
@@ -1365,6 +1433,7 @@ function init() {
   Sync.set(Sync.configured() ? 'ok' : 'off');
   if (Sync.configured()) Sync.run(true);
   notifyIfNeeded();
+  importRecipeFile();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { render(); Sync.schedule(200); notifyIfNeeded(); } });
   window.addEventListener('online', () => Sync.schedule(200));
   setInterval(() => { if (document.visibilityState === 'visible') Sync.schedule(0); }, 60000);
