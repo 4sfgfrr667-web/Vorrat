@@ -1155,6 +1155,33 @@ function linkRow(l) {
 }
 
 // ---------------------------------------------------------------- Kochmodus
+// Zutaten einem Schritt zuordnen: entweder fest (aus rezepte.json „schritte“) oder automatisch über den Text
+function parseStepMap(x) {
+  if (Array.isArray(x)) return Object.fromEntries(x.map(n => [String(n), 'all']));
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [String(k), v === null || v === '' ? null : v === 'all' ? 'all' : num(v)]));
+  return null;
+}
+const STEP_STOP = new Set(['frisch', 'frische', 'passierter', 'passiert', 'gemischtes', 'gemischt', 'deli', 'schwarzer', 'schwarz', 'veganer', 'vegan', 'zum', 'oder', 'und', 'geriebener', 'crispy', 'fresh']);
+const STEP_ALIAS = { semmel: 'knödelbrot', semmeln: 'knödelbrot', brot: 'knödelbrot', salzen: 'salz', pfeffern: 'pfeffer', brühe: 'gemüsebrühe', nüsse: 'erdnüsse', pilz: 'pilze' };
+const stem = w => { w = w.toLowerCase(); for (const suf of ['en', 'n', 'e']) if (w.length > 4 && w.endsWith(suf)) return w.slice(0, -suf.length); return w; };
+const words = t => String(t).toLowerCase().split(/[^a-zäöüß]+/).filter(w => w.length >= 3);
+function mentions(text, name) {
+  // Großgeschriebene Wörter im Text sind Hauptwörter – nur die dürfen Teil eines zusammengesetzten Namens sein („Reis“ → „Risottoreis“)
+  const raw = String(text).split(/[^A-Za-zÄÖÜäöüß]+/).filter(w => w.length >= 3);
+  const tw = raw.flatMap(w => { const l = w.toLowerCase(); return [{ w: stem(l), noun: /^[A-ZÄÖÜ]/.test(w) }, ...(STEP_ALIAS[l] ? [{ w: stem(STEP_ALIAS[l]), noun: true }] : [])]; });
+  const nw = words(name).filter(w => !STEP_STOP.has(w)).map(stem);
+  const full = stem(String(name).toLowerCase().replace(/[^a-zäöüß]/g, ''));
+  return tw.some(({ w, noun }) => nw.includes(w) || w === full || (noun && w.length >= 4 && full.endsWith(w) && full.length - w.length >= 3) || (full.length >= 5 && w.endsWith(full)));
+}
+function stepIngredients(r, n, text) {
+  const out = [];
+  for (const g of r.ingredients) {
+    const p = prod(g.productId); if (!p) continue;
+    if (g.steps) { if (String(n) in g.steps) { const v = g.steps[String(n)]; out.push({ g, qty: v === 'all' ? g.qty : v }); } }
+    else if (mentions(text, p.name)) out.push({ g, qty: g.qty });
+  }
+  return out;
+}
 function parseSteps(notes) {
   const lines = String(notes || '').split('\n').map(l => l.trim()).filter(l => l && !/^https?:\/\/\S+$/.test(l));
   const info = [], steps = [];
@@ -1211,8 +1238,9 @@ function renderCook() {
     const timers = stepTimers(t);
     body = `<div class="cook-kicker">Schritt ${i} von ${steps.length}</div>
       <div class="cook-step">${esc(t).replace(/\n/g, '<br>')}</div>
+      ${(() => { const ings = stepIngredients(r, i, t); return ings.length ? `<div class="step-ings"><small>Dafür brauchst du</small><div>${ings.map(x => `<span class="sing"><b>${x.qty === null ? 'etwas' : x.qty ? fmtQty(round(x.qty * cook.factor, 3), x.g.unit) : 'nach Bedarf'}</b> ${esc(prod(x.g.productId)?.name)}</span>`).join('')}</div></div>` : ''; })()}
       ${timers.length ? `<div class="chips" style="justify-content:center;margin-top:22px">${timers.map(m => `<button class="btn" data-action="cook-timer" data-min="${m}" data-label="Schritt ${i}">⏱ ${m < 60 ? m + ' min' : round(m / 60, 1) + ' h'} Timer starten</button>`).join('')}</div>` : ''}
-      ${i === steps.length && !steps.length ? '' : ''}`;
+`;
   } else {
     body = `<div class="cook-done">🎉</div><div class="cook-step" style="text-align:center">Fertig – guten Appetit!</div>
       <div class="sheet-actions" style="justify-content:center;max-width:420px;margin:26px auto 0"><button class="btn primary" data-action="cook-consume">Zutaten aus dem Vorrat abziehen</button></div>
@@ -1597,7 +1625,7 @@ const forms = {
     const ingredients = ings.map(x => {
       const ex = prodByName(x.name); const p = ensureProduct(x.name, null, x.unit); if (!ex) touched.push(p);
       const old = r?.ingredients.find(i => i.productId === p.id);
-      return { productId: p.id, qty: x.qty || 0, unit: x.unit, ...(old?.optional ? { optional: true } : {}) };
+      return { productId: p.id, qty: x.qty || 0, unit: x.unit, ...(old?.optional ? { optional: true } : {}), ...(old?.steps ? { steps: old.steps } : {}) };
     });
     if (!r) { r = { id: uid() }; data.recipes.push(r); }
     Object.assign(r, { name: f.name.value.trim(), emoji: f.emoji.value.trim() || '🍽', servings: num(f.servings.value) || 1, ingredients, notes: f.notes.value, links: parseLinks(f.links.value) });
@@ -1749,10 +1777,16 @@ async function importRecipeFile() {
       const ex = prodByName(z.name);
       const p = ensureProduct(z.name, catByName(z.kategorie) || null, unit);
       if (!ex) touched.push(p);
-      return { productId: p.id, qty: z.menge == null || z.menge === '' ? 0 : num(z.menge), unit, ...(z.optional ? { optional: true } : {}) };
+      return { productId: p.id, qty: z.menge == null || z.menge === '' ? 0 : num(z.menge), unit, ...(z.optional ? { optional: true } : {}), ...(z.schritte ? { steps: parseStepMap(z.schritte) } : {}) };
     });
     let r = data.recipes.find(r => r.id === id);
+    if (r && r.importedAt && (r.updatedAt || 0) > r.importedAt + 2000) {
+      // in der App bearbeitet → nur die Schritt-Zuordnung aus der Datei übernehmen, nichts überschreiben
+      for (const g of r.ingredients) { const f = ingredients.find(x => x.productId === g.productId); if (f?.steps && !g.steps) g.steps = f.steps; }
+      r.updatedAt = now(); r.importedAt = r.updatedAt; touched.push(r); continue;
+    }
     if (!r) { r = { id }; data.recipes.push(r); }
+    r.importedAt = now() + 10;
     Object.assign(r, { name: x.name, emoji: x.emoji || '🍽', servings: num(x.portionen) || 2, ingredients, notes: x.zubereitung || '', links: (x.links || []).map(l => typeof l === 'string' ? { title: '', url: l } : { title: l.titel || l.title || '', url: l.url }).filter(l => /^https?:\/\//.test(l.url || '')) });
     touched.push(r);
   }

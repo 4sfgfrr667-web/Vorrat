@@ -374,3 +374,8 @@ body.home .kitchen { min-height: calc(100vh - 90px); }
 .hcol.on small { color: var(--ink); font-weight: 700; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 3px 0 8px; vertical-align: 0; }
 .dot.g { background: var(--green); } .dot.r { background: var(--red); }
+.step-ings { margin: 26px auto 0; max-width: 640px; text-align: center; }
+.step-ings small { display: block; font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
+.step-ings > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.sing { background: var(--card); box-shadow: var(--shadow); border-radius: 999px; padding: 9px 15px; font-size: 1.02rem; }
+.sing b { font-weight: 700; }
