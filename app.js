@@ -484,6 +484,7 @@ function itemValue(i) {
   return estPrice(i.productId, i.qty, i.unit);
 }
 const monthKey = d => d.slice(0, 7);
+const shiftMonth = (k, n) => { const d = parseYmd(k + '-01'); d.setMonth(d.getMonth() + n); return ymd(d).slice(0, 7); };
 /** Wert von Weggeworfenem: gespeicherter Wert, sonst mit heutigem Preis geschätzt */
 function wasteValue(x) {
   if (x.value != null && x.value > 0) return { v: x.value, est: false };
@@ -808,8 +809,9 @@ function viewRecipes() {
 
 // ---------------------------------------------------------------- Ansicht: Ausgaben
 function viewMoney() {
-  const m = monthKey(today());
-  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); const prev = ymd(d).slice(0, 7);
+  const cur = monthKey(today());
+  const m = ui.moneyMonth && ui.moneyMonth <= cur ? ui.moneyMonth : cur;
+  const prev = shiftMonth(m, -1);
   const monthName = k => parseYmd(k + '-01').toLocaleDateString('de-AT', { month: 'long', year: 'numeric' });
   const spent = k => data.purchases.filter(x => monthKey(x.date) === k).reduce((a, x) => a + (x.price || 0), 0);
   const wasted = k => data.waste.filter(x => monthKey(x.date) === k);
@@ -827,14 +829,26 @@ function viewMoney() {
   const topW = Object.entries(wt).sort((a, b) => b[1].v - a[1].v || b[1].n - a[1].n).slice(0, 5);
   // Rezepte pro Portion
   const rc = data.recipes.map(r => ({ r, c: recipeCost(r) })).filter(x => x.c.known && x.c.known === x.c.counted).sort((a, b) => a.c.total / a.r.servings - b.c.total / b.r.servings);
-  return `<div class="view-head"><div><h1>Ausgaben</h1><p>${monthName(m)}</p></div></div>
+  // Verlauf der letzten 12 Monate
+  const hist = Array.from({ length: 12 }, (_, k) => shiftMonth(cur, k - 11)).map(k => ({ k, s: spent(k), w: wasted(k).reduce((a, x) => a + wasteValue(x).v, 0) }));
+  const maxH = Math.max(1, ...hist.map(h => h.s + h.w));
+  const short = k => parseYmd(k + '-01').toLocaleDateString('de-AT', { month: 'short' }).replace('.', '');
+  return `<div class="view-head"><div><h1>Ausgaben</h1></div></div>
+    <div class="month-nav card">
+      <button class="mini" data-action="money-month" data-d="-1" aria-label="Vorheriger Monat">‹</button>
+      <b>${monthName(m)}</b>
+      <button class="mini" data-action="money-month" data-d="1" aria-label="Nächster Monat" ${m >= cur ? 'disabled' : ''}>›</button>
+    </div>
     <div class="money-grid">
       <div class="card stat"><small>Ausgegeben</small><b>${money(spent(m))}</b><span>${monthName(prev).split(' ')[0]}: ${money(spent(prev))}</span></div>
       <div class="card stat ${wSum > 0 ? 'bad' : ''}"><small>Weggeworfen</small><b>${money(wSum)}</b><span>${wNow.length} ${wNow.length === 1 ? 'Sache' : 'Sachen'}${wEst ? ' · teils geschätzt' : ''}${wUnknown ? ` · ${wUnknown} ohne Preis` : ''}</span></div>
     </div>
-    ${noPrice ? `<p class="hint" style="margin:10px 4px 0">${noPrice} Einkäufe diesen Monat ohne Preis – trag ihn beim Abhaken im Korb ein, dann wird die Schätzung genauer.</p>` : ''}
+    <div class="section-title"><span>Verlauf – 12 Monate</span><span style="text-transform:none;letter-spacing:0;font-weight:500"><i class="dot g"></i>ausgegeben <i class="dot r"></i>weggeworfen</span></div>
+    <div class="card hist">${hist.map(h => `<button class="hcol ${h.k === m ? 'on' : ''}" data-action="money-month" data-k="${h.k}" title="${monthName(h.k)}: ${money(h.s)} ausgegeben, ${money(h.w)} weggeworfen">
+        <span class="hbar"><i class="w" style="height:${(h.w / maxH) * 100}%"></i><i class="s" style="height:${(h.s / maxH) * 100}%"></i></span><small>${short(h.k)}</small></button>`).join('')}</div>
+    ${noPrice ? `<p class="hint" style="margin:10px 4px 0">${noPrice} Einkäufe in diesem Monat ohne Preis – trag ihn beim Abhaken im Korb ein, dann wird die Schätzung genauer.</p>` : ''}
     ${cats.length ? `<div class="section-title"><span>Nach Kategorie</span></div><div class="card set" style="padding:12px 16px">${cats.map(([c, v]) => `<div class="bar-row"><span>${cat(c).emoji} ${esc(cat(c).name)}</span><div class="bar"><i style="width:${(v / maxC) * 100}%"></i></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}
-    ${topW.length ? `<div class="section-title"><span>Am häufigsten weggeworfen</span></div><div class="card set">${topW.map(([pid, x]) => `<div class="set-row"><span>${cat(prod(pid)?.categoryId).emoji}</span><div class="grow"><b>${esc(prod(pid)?.name || '?')}</b><div class="hint">${x.n}× weggeworfen${x.unknown ? ` · ${x.unknown}× ohne Preis` : ''}</div></div><b>${x.v ? money(x.v) : ''}</b></div>`).join('')}</div>` : ''}
+    ${topW.length ? `<div class="section-title"><span>Am häufigsten weggeworfen (insgesamt)</span></div><div class="card set">${topW.map(([pid, x]) => `<div class="set-row"><span>${cat(prod(pid)?.categoryId).emoji}</span><div class="grow"><b>${esc(prod(pid)?.name || '?')}</b><div class="hint">${x.n}× weggeworfen${x.unknown ? ` · ${x.unknown}× ohne Preis` : ''}</div></div><b>${x.v ? money(x.v) : ''}</b></div>`).join('')}</div>` : ''}
     ${rc.length ? `<div class="section-title"><span>Rezepte – Kosten pro Portion</span></div><div class="card set">${rc.map(x => `<div class="set-row click" data-action="recipe-open" data-id="${x.r.id}"><span>${x.r.emoji || '🍽'}</span><b class="grow">${esc(x.r.name)}</b><b>${money(x.c.total / x.r.servings)}</b></div>`).join('')}</div>` : ''}
     ${!data.purchases.some(x => x.price) && !data.waste.length ? `<div class="empty card" style="margin-top:16px"><span class="big">💶</span>Noch keine Preise.<br>Wenn du auf der Einkaufsliste etwas abhakst, kannst du im Korb den Preis eintragen. Daraus lernt die App deine Durchschnittspreise.</div>` : ''}`;
 }
@@ -1335,6 +1349,11 @@ const actions = {
     const name = prod(i.productId)?.name;
     removeRec('pantry', i.id); closeSheet(); commit();
     toast(`${esc(name)} aufgebraucht`, undo);
+  },
+  'money-month': el => {
+    const cur = monthKey(today()), m = ui.moneyMonth || cur;
+    const k = el.dataset.k || shiftMonth(m, +el.dataset.d);
+    ui.moneyMonth = k > cur ? cur : k; render();
   },
   'pantry-waste': el => {
     const undo = snapshot();
