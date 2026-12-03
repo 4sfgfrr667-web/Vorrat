@@ -450,6 +450,10 @@ const money = v => v == null || !isFinite(v) ? '' : v.toLocaleString('de-AT', { 
 /** Durchschnittspreis pro Basiseinheit (g, ml, Stk …) aus den letzten Einkäufen */
 function unitPrice(productId) {
   const ps = data.purchases.filter(x => x.productId === productId && x.price > 0 && x.qty > 0).sort((a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt);
+  const ref = prod(productId)?.refPrice;
+  // selbst eingetragener Preis zählt, wenn er neuer ist als der letzte Einkauf
+  if (ref && ref.price > 0 && ref.qty > 0 && (!ps.length || (ref.at || 0) >= (ps[0].updatedAt || 0)))
+    return { base: baseOf(ref.unit), perBase: ref.price / toBase(ref.qty, ref.unit), n: 1, last: ref, manual: true };
   if (!ps.length) return null;
   const base = baseOf(ps[0].unit);
   const same = ps.filter(x => baseOf(x.unit) === base).slice(0, 8);
@@ -480,6 +484,21 @@ function itemValue(i) {
   return estPrice(i.productId, i.qty, i.unit);
 }
 const monthKey = d => d.slice(0, 7);
+/** „2,49 €/kg“, „0,99 €/Dose“ */
+function priceTag(productId) {
+  const up = unitPrice(productId); if (!up) return '';
+  if (up.base === 'g') return `${money(up.perBase * 1000)}/kg`;
+  if (up.base === 'ml') return `${money(up.perBase * 1000)}/l`;
+  return `${money(up.perBase)}/${up.base}`;
+}
+function setRefPrice(productId, price, qty, unit) {
+  const p = prod(productId); if (!p) return;
+  if (price == null) delete p.refPrice;
+  else p.refPrice = { price, qty: qty || 1, unit, date: today(), at: now() };
+  p.updatedAt = now();
+}
+const priceVal = v => String(v).trim() === '' ? null : Math.max(0, num(v));
+const priceStr = v => v == null || !isFinite(v) ? '' : round(v, 2).toLocaleString('de-AT');
 
 function addToShopping(productId, qty, unit, recipeId) {
   const ex = data.shopping.find(s => !s.checked && s.productId === productId && compatible(s.unit, unit));
@@ -634,7 +653,7 @@ function itemRow(i) {
     <div class="emoji">${cat(p.categoryId).emoji}</div>
     <div class="grow">
       <div class="item-name">${esc(p.name)}${i.opened ? '<span class="tag opened">offen</span>' : ''}</div>
-      <div class="item-meta">${fmtQty(i.qty, i.unit)} · ${age === 0 ? 'heute gekauft' : age === 1 ? 'seit gestern' : `seit ${age} Tagen`} · bis ${fmtDate(i.expiresAt)}</div>
+      <div class="item-meta">${fmtQty(i.qty, i.unit)}${(() => { const v = itemValue(i); return v != null ? ` · ≈ ${money(v)}` : ''; })()} · ${age === 0 ? 'heute gekauft' : age === 1 ? 'seit gestern' : `seit ${age} Tagen`} · bis ${fmtDate(i.expiresAt)}</div>
       <div class="fresh"><span style="width:${freshPct(i)}%"></span></div>
     </div>
     <div class="days"><b>${lab.big}</b><small>${lab.small}</small></div>
@@ -690,7 +709,7 @@ function listRow(s) {
       <div class="li-name">${esc(p.name)}</div>
       ${meta ? `<div class="li-meta">${meta}</div>` : ''}
     </div>
-    ${s.checked ? priceField(s) : `<div class="li-qty">${fmtQty(s.qty, s.unit)}${(() => { const e = estPrice(s.productId, s.qty, s.unit); return e != null ? `<small class="est">≈ ${money(e)}</small>` : ''; })()}</div>`}
+    ${s.checked ? priceField(s) : `<div class="li-qty" data-action="list-edit" data-id="${s.id}" style="cursor:pointer">${fmtQty(s.qty, s.unit)}${(() => { const e = estPrice(s.productId, s.qty, s.unit); return e != null ? `<small class="est">≈ ${money(e)}</small>` : `<small class="est">Preis?</small>`; })()}</div>`}
   </div>`;
 }
 function priceField(s) {
@@ -849,7 +868,7 @@ function viewMore() {
 
     <div class="section-title"><span>🏷 Artikel (${data.products.length})</span></div>
     <div class="card set">
-      ${[...data.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<div class="set-row click" data-action="product-edit" data-id="${p.id}"><span>${cat(p.categoryId).emoji}</span><div class="grow"><b>${esc(p.name)}</b><div class="hint">${esc(cat(p.categoryId).name)} · ${p.unit} · ${shelfDays(p)} T. / offen ${openedDays(p)} T.${p.shelfDays != null || p.openedDays != null ? ' (eigene)' : ''}</div></div><span class="muted">›</span></div>`).join('') || '<div class="set-row muted">Noch keine Artikel</div>'}
+      ${[...data.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<div class="set-row click" data-action="product-edit" data-id="${p.id}"><span>${cat(p.categoryId).emoji}</span><div class="grow"><b>${esc(p.name)}</b><div class="hint">${esc(cat(p.categoryId).name)} · ${p.unit} · ${shelfDays(p)} T. / offen ${openedDays(p)} T.${p.shelfDays != null || p.openedDays != null ? ' (eigene)' : ''}${priceTag(p.id) ? ` · <b style="color:var(--ink)">${priceTag(p.id)}</b>` : ''}</div></div><span class="muted">›</span></div>`).join('') || '<div class="set-row muted">Noch keine Artikel</div>'}
     </div>
 
     <div class="section-title"><span>💶 Geld</span></div>
@@ -901,6 +920,7 @@ function sheetPantryEdit(id) {
       <div class="row" style="gap:8px"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(i.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', i.unit)}</label></div>
       <label class="field"><span>Haltbar bis</span><input class="input" type="date" name="expiresAt" value="${i.expiresAt}"></label>
       <div class="chips" style="margin:-4px 0 14px">${[['+1 Tag', 1], ['+3 Tage', 3], ['+1 Woche', 7], ['+1 Monat', 30]].map(([l, n]) => `<button type="button" class="chip" data-action="exp-plus" data-n="${n}">${l}</button>`).join('')}</div>
+      ${(() => { const pu = i.purchaseId && data.purchases.find(x => x.id === i.purchaseId); const v = itemValue(i); return `<label class="field"><span>Preis für diese Menge (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" value="${pu?.price ? priceStr(pu.price) : ''}" placeholder="${v != null ? '≈ ' + priceStr(v) : 'z.B. 2,49'}"></label>`; })()}
       <p class="hint">Gekauft am ${fmtDate(i.addedAt)} · ${dl < 0 ? `<b style="color:var(--red)">seit ${-dl} Tagen abgelaufen</b>` : `noch ${dl} Tage`}</p>
       <div class="sheet-actions">
         <button type="submit" class="btn primary">Speichern</button>
@@ -950,6 +970,7 @@ function sheetListEdit(id) {
     <form data-form="list-save" data-id="${s.id}">
       <div class="row"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(s.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', s.unit)}</label></div>
       <label class="field"><span>Kategorie (für den Artikel)</span>${catSelect('categoryId', p.categoryId)}</label>
+      ${(() => { const e = estPrice(s.productId, s.qty, s.unit); return `<label class="field"><span>Preis für diese Menge (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" placeholder="${e != null ? '≈ ' + priceStr(e) : 'z.B. 2,49'}"></label>`; })()}
       <div class="sheet-actions"><button class="btn primary" type="submit">Speichern</button><button class="btn danger" type="button" data-action="list-delete" data-id="${s.id}">Entfernen</button></div>
     </form>`);
 }
@@ -1038,6 +1059,10 @@ function sheetProduct(id) {
       <div class="row"><label class="field grow"><span>Haltbar (Tage, ungeöffnet)</span><input class="input" name="shelfDays" inputmode="numeric" value="${p.shelfDays ?? ''}" placeholder="Kategorie: ${c.shelfDays}"></label>
       <label class="field grow"><span>Nach Öffnen (Tage)</span><input class="input" name="openedDays" inputmode="numeric" value="${p.openedDays ?? ''}" placeholder="Kategorie: ${c.openedDays ?? 5}"></label></div>
       <p class="hint">Leer lassen = Wert der Kategorie verwenden. Beispiel Konserve: ungeöffnet 540 Tage, geöffnet 5 Tage.</p>
+      ${(() => { const r = p.refPrice, up = unitPrice(p.id); return `<div class="row" style="margin-top:14px"><label class="field grow"><span>Preis (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" value="${r ? priceStr(r.price) : ''}" placeholder="z.B. 2,49"></label>
+      <label class="field" style="width:80px"><span>für</span><input class="input" name="pqty" inputmode="decimal" value="${r ? round(r.qty, 3) : 1}"></label>
+      <label class="field" style="width:110px"><span>&nbsp;</span>${unitSelect('punit', r ? r.unit : p.unit)}</label></div>
+      <p class="hint">${up && !up.manual ? `Aus deinen Einkäufen gelernt: <b>${priceTag(p.id)}</b> (${up.n}× gekauft). Ein Preis hier überschreibt das, bis du das nächste Mal einkaufst.` : up ? `Aktuell: <b>${priceTag(p.id)}</b>` : 'Noch kein Preis – trag ihn hier ein oder beim Abhaken im Korb.'}</p>`; })()}
       <div class="sheet-actions"><button class="btn primary" type="submit">Speichern</button><button class="btn danger" type="button" data-action="product-delete" data-id="${p.id}">Löschen</button></div>
     </form>`);
 }
@@ -1511,7 +1536,13 @@ const forms = {
     if (q <= 0) { removeRec('pantry', i.id); closeSheet(); commit(); return; }
     i.qty = q; i.unit = f.unit.value;
     if (f.expiresAt.value) i.expiresAt = f.expiresAt.value;
-    closeSheet(); commit(i);
+    const pr = priceVal(f.price.value);
+    if (pr != null) {
+      const pu = i.purchaseId && data.purchases.find(x => x.id === i.purchaseId);
+      if (pu) { pu.price = pr; pu.updatedAt = now(); }
+      setRefPrice(i.productId, pr, i.qty, i.unit);
+    }
+    closeSheet(); commit(i, prod(i.productId));
   },
   'pantry-add': f => {
     const name = f.name.value.trim(); if (!name) return;
@@ -1529,7 +1560,9 @@ const forms = {
     s.qty = num(f.qty.value) || 1; s.unit = f.unit.value;
     const p = prod(s.productId);
     if (p.categoryId !== f.categoryId.value) { p.categoryId = f.categoryId.value; p.updatedAt = now(); }
-    closeSheet(); commit(s);
+    const pr = priceVal(f.price.value);
+    if (pr != null) setRefPrice(p.id, pr, s.qty, s.unit);
+    closeSheet(); commit(s, p);
   },
   'recipe-save': f => {
     const ings = $$('.ing-edit', f).map(row => ({ name: $('[name=iname]', row).value.trim(), qty: num($('[name=iqty]', row).value), unit: $('[name=iunit]', row).value })).filter(x => x.name);
@@ -1550,6 +1583,10 @@ const forms = {
     p.name = f.name.value.trim(); p.categoryId = f.categoryId.value; p.unit = f.unit.value;
     p.shelfDays = f.shelfDays.value === '' ? undefined : num(f.shelfDays.value);
     p.openedDays = f.openedDays.value === '' ? undefined : num(f.openedDays.value);
+    const pr = priceVal(f.price.value);
+    const r = p.refPrice;
+    if (pr == null) { if (r) delete p.refPrice; }
+    else if (!r || r.price !== pr || r.qty !== (num(f.pqty.value) || 1) || r.unit !== f.punit.value) setRefPrice(p.id, pr, num(f.pqty.value) || 1, f.punit.value);
     closeSheet(); commit(p);
   },
   'cat-save': f => {
