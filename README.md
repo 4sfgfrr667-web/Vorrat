@@ -37,6 +37,27 @@ Das App-Repo muss öffentlich sein, weil GitHub Pages bei privaten Repos ein kos
 
 **Teilen mit anderen Personen:** Füge sie im Daten-Repo als Collaborator hinzu. Danach erstellen sie ihren eigenen Token und verbinden sich.
 
+## Eigene Rezepte: `rezepte.json`
+Die Datei `rezepte.json` liegt im App-Repo direkt neben `index.html`. Beim Öffnen liest die App sie ein:
+- Neue Rezepte kommen automatisch dazu, auch die Zutaten als Artikel.
+- Wenn du ein Rezept in der Datei änderst, wird es in der App aktualisiert.
+- Rezepte, die du in der App gelöscht hast, kommen nicht zurück.
+
+Ein Rezept sieht so aus (die Kategorie muss genau wie in der App heißen; Einheiten: Stk, g, kg, ml, l, Pkg, Dose, Becher, Glas, Flasche, Bund, EL, TL):
+```json
+{
+  "id": "r-pilz-risotto",
+  "name": "Pilz-Risotto",
+  "emoji": "🍚",
+  "portionen": 2,
+  "zutaten": [
+    { "name": "Risottoreis", "menge": 200, "einheit": "g", "kategorie": "Trockenwaren & Nudeln" }
+  ],
+  "zubereitung": "…"
+}
+```
+Rezepte kannst du natürlich auch direkt in der App anlegen (Herd → „+ Neu“).
+
 ## Wie der Sync funktioniert
 Jeder Haushalt ist eine JSON-Datei im Daten-Repo. Die App speichert alles sofort lokal und synchronisiert etwa 1,5 Sekunden nach jeder Änderung, beim Öffnen und jede Minute. Wenn zwei Geräte gleichzeitig etwas ändern, werden die Änderungen pro Eintrag zusammengeführt (die neueste gewinnt). Jede Änderung erscheint als Commit, damit hast du automatisch einen Verlauf und ein Backup.
 
