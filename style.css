@@ -379,3 +379,12 @@ body.home .kitchen { min-height: calc(100vh - 90px); }
 .step-ings > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .sing { background: var(--card); box-shadow: var(--shadow); border-radius: 999px; padding: 9px 15px; font-size: 1.02rem; }
 .sing b { font-weight: 700; }
+.amt { font-family: var(--font); font-weight: 700; color: var(--green); white-space: nowrap; }
+.cook-step .amt { font-size: .82em; }
+.prep { padding: 6px 16px 10px; line-height: 1.55; }
+.prep-info { color: var(--muted); font-size: .92rem; margin: 10px 0 4px; }
+.prep ol { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+.prep li { counter-increment: s; position: relative; padding: 11px 0 11px 34px; border-bottom: 1px solid var(--line); }
+.prep li:last-child { border-bottom: 0; }
+.prep li::before { content: counter(s); position: absolute; left: 0; top: 11px; width: 24px; height: 24px; border-radius: 50%; background: var(--green-soft); color: var(--green); font-weight: 700; font-size: .8rem; display: grid; place-items: center; }
+.prep-ings { font-size: .84rem; color: var(--green); font-weight: 700; margin-top: 3px; }

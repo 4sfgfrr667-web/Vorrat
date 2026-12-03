@@ -1040,7 +1040,9 @@ function renderRecipeSheet() {
     <div class="sheet-actions"><button class="btn primary" data-action="cook-open" style="background:var(--ink);color:var(--bg)">👩‍🍳 Jetzt kochen – Schritt für Schritt</button></div>
     <div class="sheet-actions"><button class="btn" data-action="recipe-cooked">🍳 Gekocht – aus Vorrat abziehen</button></div>
     ${recipeLinks(r).length ? `<div class="section-title"><span>Links & Videos</span></div><div class="card set">${recipeLinks(r).map(linkRow).join('')}</div>` : ''}
-    ${r.notes ? `<div class="section-title"><span>Zubereitung</span></div><div class="card" style="padding:14px;white-space:pre-wrap;line-height:1.5">${esc(r.notes)}</div>` : ''}`;
+    ${r.notes ? (() => { const { info, steps } = parseSteps(r.notes); return `<div class="section-title"><span>Zubereitung · ${round(r.servings * f, 1)} Portionen</span></div><div class="card prep">
+      ${info.length ? `<p class="prep-info">${info.map(esc).join('<br>')}</p>` : ''}
+      <ol>${steps.map((t, k) => { const ings = stepIngredients(r, k + 1, t); const unnamed = ings.filter(x => !mentions(t, prod(x.g.productId)?.name || '')); return `<li><div>${annotateStep(t, ings, f)}</div>${unnamed.length ? `<div class="prep-ings">${unnamed.map(x => `${amount(x.qty, x.g.unit, prod(x.g.productId)?.name, f)} ${esc(prod(x.g.productId)?.name)}`).join(' · ')}</div>` : ''}</li>`; }).join('')}</ol></div>`; })() : ''}`;
 }
 
 // Rezept: anlegen / bearbeiten
@@ -1173,6 +1175,28 @@ function mentions(text, name) {
   const full = stem(String(name).toLowerCase().replace(/[^a-zäöüß]/g, ''));
   return tw.some(({ w, noun }) => nw.includes(w) || w === full || (noun && w.length >= 4 && full.endsWith(w) && full.length - w.length >= 3) || (full.length >= 5 && w.endsWith(full)));
 }
+/** Menge schön formatiert: „250 ml“, „4“ (Stück), „6 Zehen“, „etwas“, „nach Bedarf“ */
+function amount(qty, unit, name, factor = 1) {
+  if (qty === null) return 'etwas';
+  if (!qty) return 'nach Bedarf';
+  const q = round(qty * factor, 2);
+  const frac = v => { const w = Math.floor(v), r = round(v - w, 2), f = { 0.25: '¼', 0.5: '½', 0.75: '¾', 0.33: '⅓', 0.67: '⅔' }[r]; return f ? (w ? w + f : f) : v.toLocaleString('de-AT'); };
+  if (unit === 'Stk') return /knoblauch/i.test(name || '') ? `${frac(q)} ${q === 1 ? 'Zehe' : 'Zehen'}` : frac(q);
+  if (COUNT_UNITS.includes(unit)) return `${frac(q)} ${unit}`;
+  return fmtQty(q, unit);
+}
+/** Schritt-Text mit Mengen direkt hinter der Zutat: „Warme Milch (250 ml) und Eier (4)“ */
+function annotateStep(text, items, factor) {
+  const done = new Set();
+  return esc(text).replace(/[A-Za-zÄÖÜäöüß]{3,}/g, (w, off, all) => {
+    const x = items.find(x => !done.has(x) && mentions(w, prod(x.g.productId)?.name || ''));
+    if (!x) return w;
+    done.add(x);
+    // keine Menge anhängen, wenn sie „nach Bedarf“ ist oder schon im Text davor steht („1 l Gemüsebrühe“)
+    if (!x.qty || /\d\s*[a-zA-Z]{0,3}\s*$/.test(all.slice(Math.max(0, off - 8), off))) return w;
+    return `${w} <b class="amt">(${amount(x.qty, x.g.unit, prod(x.g.productId)?.name, factor)})</b>`;
+  }).replace(/\n/g, '<br>');
+}
 function stepIngredients(r, n, text) {
   const out = [];
   for (const g of r.ingredients) {
@@ -1230,15 +1254,15 @@ function renderCook() {
   let body;
   if (i === 0) {
     body = `<div class="cook-kicker">Bereitstellen · ${round(r.servings * cook.factor, 1)} Portionen</div>
-      <ul class="cook-ings">${r.ingredients.map(g => { const p = prod(g.productId); return p ? `<li><label><input type="checkbox"><span><b>${g.qty ? fmtQty(round(g.qty * cook.factor, 3), g.unit) : 'nach Bedarf'}</b> ${esc(p.name)}${g.optional ? ' <span class="tag">optional</span>' : ''}</span></label></li>` : ''; }).join('')}</ul>
+      <ul class="cook-ings">${r.ingredients.map(g => { const p = prod(g.productId); return p ? `<li><label><input type="checkbox"><span><b>${amount(g.qty, g.unit, p.name, cook.factor)}</b> ${esc(p.name)}${g.optional ? ' <span class="tag">optional</span>' : ''}</span></label></li>` : ''; }).join('')}</ul>
       ${info.length ? `<div class="cook-info">${info.map(esc).join('<br>')}</div>` : ''}
       ${links.length ? `<div class="cook-links">${links.map(l => { const yt = ytId(l.url); return yt ? `<button class="chip" data-action="cook-video" data-id="${yt}">▶️ ${esc(linkLabel(l))}</button>` : `<a class="chip" href="${esc(l.url)}" target="_blank" rel="noopener">🔗 ${esc(linkLabel(l))}</a>`; }).join('')}</div>` : ''}`;
   } else if (i <= steps.length) {
     const t = steps[i - 1];
     const timers = stepTimers(t);
     body = `<div class="cook-kicker">Schritt ${i} von ${steps.length}</div>
-      <div class="cook-step">${esc(t).replace(/\n/g, '<br>')}</div>
-      ${(() => { const ings = stepIngredients(r, i, t); return ings.length ? `<div class="step-ings"><small>Dafür brauchst du</small><div>${ings.map(x => `<span class="sing"><b>${x.qty === null ? 'etwas' : x.qty ? fmtQty(round(x.qty * cook.factor, 3), x.g.unit) : 'nach Bedarf'}</b> ${esc(prod(x.g.productId)?.name)}</span>`).join('')}</div></div>` : ''; })()}
+      ${(() => { const ings = stepIngredients(r, i, t); return `<div class="cook-step">${annotateStep(t, ings, cook.factor)}</div>
+      ${ings.length ? `<div class="step-ings"><small>Dafür brauchst du</small><div>${ings.map(x => `<span class="sing"><b>${amount(x.qty, x.g.unit, prod(x.g.productId)?.name, cook.factor)}</b> ${esc(prod(x.g.productId)?.name)}</span>`).join('')}</div></div>` : ''}`; })()}
       ${timers.length ? `<div class="chips" style="justify-content:center;margin-top:22px">${timers.map(m => `<button class="btn" data-action="cook-timer" data-min="${m}" data-label="Schritt ${i}">⏱ ${m < 60 ? m + ' min' : round(m / 60, 1) + ' h'} Timer starten</button>`).join('')}</div>` : ''}
 `;
   } else {
