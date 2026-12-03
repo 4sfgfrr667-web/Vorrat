@@ -11,8 +11,16 @@ Web-App für Vorrat, Haltbarkeit, Rezepte und Einkaufsliste. Läuft im Browser a
 - **„Gekocht“** zieht die Zutaten aus dem Vorrat ab (das Älteste zuerst)
 - **Schnelleingabe** auf der Liste: „2 l Milch“, „Paprika 3“; neue Artikel bekommen eine geratene Kategorie
 - **Abhaken → landet automatisch im Vorrat** mit passendem Ablaufdatum (mit Rückgängig)
+- **Einfrieren** ❄️ und **Reste** 🍱 nach dem Kochen
+- **Wochenplan** beim Herd: ✨ füllt automatisch, 🛒 kauft für die ganze Woche ein
+- **Barcode-Scanner** (Open Food Facts), **Rezept aus Text** 📋, **Saisonkalender** 🌱
 - **Mehrere Haushalte**, jeder als eigene Datei im Repo
 - Funktioniert **offline**, Benachrichtigung einmal am Tag, wenn etwas weg muss
+
+## Automatisch im Hintergrund
+- **Nachkaufen:** Stammartikel (Haushaltssachen, alles 2× Gekaufte oder mit „↻ Immer mindestens da“) landen von selbst auf der Liste, wenn sie aus sind (↻).
+- **Supermarkt-Reihenfolge:** Die Liste sortiert sich so, wie du beim Einkaufen abhakst.
+- **Gemeinsam einkaufen:** Während die Liste offen ist, wird alle paar Sekunden synchronisiert.
 
 ## Einrichten (einmalig, ca. 10 Minuten)
 

@@ -388,3 +388,50 @@ body.home .kitchen { min-height: calc(100vh - 90px); }
 .prep li:last-child { border-bottom: 0; }
 .prep li::before { content: counter(s); position: absolute; left: 0; top: 11px; width: 24px; height: 24px; border-radius: 50%; background: var(--green-soft); color: var(--green); font-weight: 700; font-size: .8rem; display: grid; place-items: center; }
 .prep-ings { font-size: .84rem; color: var(--green); font-weight: 700; margin-top: 3px; }
+
+/* ---------- Zustände (offen / gefroren) ---------- */
+.states { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+.state { background: var(--card); box-shadow: var(--shadow); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; align-items: center; gap: 2px; border: 2px solid transparent; transition: .15s; }
+.state span { font-size: 1.6rem; filter: grayscale(1); opacity: .55; transition: .15s; }
+.state b { font-size: .92rem; }
+.state small { font-size: .74rem; color: var(--muted); }
+.state.on { border-color: var(--green); background: var(--green-soft); }
+.state.on span { filter: none; opacity: 1; }
+.ico { font-size: .85em; }
+.okb { position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px; border-radius: 50%; background: var(--green); color: var(--green-ink); font-style: normal; font-size: .7rem; font-weight: 700; display: grid; place-items: center; border: 2px solid var(--card); }
+.emoji { position: relative; }
+.icon-round { width: 42px; height: 42px; border-radius: 50%; background: var(--card); box-shadow: var(--shadow); font-size: 1.15rem; display: grid; place-items: center; flex: none; }
+.icon-round.primary { background: var(--green); color: var(--green-ink); font-size: 1.4rem; }
+.toast .tx { color: var(--bg); background: rgba(255,255,255,.14); padding: 6px 10px; border-radius: 9px; text-decoration: none; }
+.toast .tu { font-size: 1.25rem; text-decoration: none; line-height: 1; }
+.chip.fade { opacity: .55; }
+
+/* ---------- Wochenplan ---------- */
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) auto; gap: 4px; padding: 8px; margin: 4px 0 14px; align-items: center; }
+.wday { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; border-radius: 12px; min-height: 64px; }
+.wday small { font-size: .68rem; font-weight: 700; color: var(--muted); }
+.wday.today small { color: var(--green); }
+.wemo { font-size: 1.3rem; line-height: 1.2; min-height: 1.6rem; display: grid; place-items: center; }
+.wemo i { font-style: normal; color: var(--line); font-size: 1.2rem; font-weight: 700; }
+.wday.has { background: var(--green-soft); }
+.wday:active { transform: scale(.95); }
+.wact { display: flex; flex-direction: column; gap: 6px; padding-left: 4px; }
+.wact .icon-round { width: 36px; height: 36px; font-size: 1rem; }
+@media (max-width: 420px) { .wemo { font-size: 1.1rem; } .week { padding: 6px; gap: 2px; } }
+.pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.pick-r { background: var(--card); box-shadow: var(--shadow); border-radius: 16px; padding: 12px 6px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.pick-r span { font-size: 1.8rem; position: relative; }
+.pick-r small { font-size: .78rem; font-weight: 700; text-align: center; line-height: 1.2; }
+.plan-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.plan-row .emoji { width: 40px; height: 40px; }
+.plan-row .icon-round { width: 34px; height: 34px; font-size: .95rem; }
+
+/* ---------- Scanner ---------- */
+.scan-btn { width: 44px; height: 44px; flex: none; border-radius: 12px; color: var(--muted); display: grid; place-items: center; }
+.scan-btn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.scan-btn:hover { color: var(--ink); }
+.scanner { position: fixed; inset: 0; z-index: 80; background: #000; display: grid; place-items: center; }
+.scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scan-frame { position: relative; width: min(72vw, 320px); aspect-ratio: 3 / 2; border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); border: 3px solid rgba(255,255,255,.9); }
+.scan-x { position: absolute; top: calc(env(safe-area-inset-top) + 14px); right: 16px; }
+.scan-msg { position: absolute; bottom: 15%; color: #fff; font-size: 2rem; }
