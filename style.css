@@ -389,14 +389,6 @@ body.home .kitchen { min-height: calc(100vh - 90px); }
 .prep li::before { content: counter(s); position: absolute; left: 0; top: 11px; width: 24px; height: 24px; border-radius: 50%; background: var(--green-soft); color: var(--green); font-weight: 700; font-size: .8rem; display: grid; place-items: center; }
 .prep-ings { font-size: .84rem; color: var(--green); font-weight: 700; margin-top: 3px; }
 
-/* ---------- Zustände (offen / gefroren) ---------- */
-.states { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
-.state { background: var(--card); box-shadow: var(--shadow); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; align-items: center; gap: 2px; border: 2px solid transparent; transition: .15s; }
-.state span { font-size: 1.6rem; filter: grayscale(1); opacity: .55; transition: .15s; }
-.state b { font-size: .92rem; }
-.state small { font-size: .74rem; color: var(--muted); }
-.state.on { border-color: var(--green); background: var(--green-soft); }
-.state.on span { filter: none; opacity: 1; }
 .ico { font-size: .85em; }
 .okb { position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px; border-radius: 50%; background: var(--green); color: var(--green-ink); font-style: normal; font-size: .7rem; font-weight: 700; display: grid; place-items: center; border: 2px solid var(--card); }
 .emoji { position: relative; }
@@ -435,3 +427,30 @@ body.home .kitchen { min-height: calc(100vh - 90px); }
 .scan-frame { position: relative; width: min(72vw, 320px); aspect-ratio: 3 / 2; border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); border: 3px solid rgba(255,255,255,.9); }
 .scan-x { position: absolute; top: calc(env(safe-area-inset-top) + 14px); right: 16px; }
 .scan-msg { position: absolute; bottom: 15%; color: #fff; font-size: 2rem; }
+
+/* ---------- Einkaufswagen & Kassenbon ---------- */
+.cart-actions { display: flex; gap: 8px; margin-top: 12px; }
+.cart-actions .btn { flex: 1; }
+.cart-actions .btn:first-child { flex: 0 0 auto; }
+.scanner.ocr { background: color-mix(in srgb, var(--bg) 94%, transparent); }
+.ocr-box { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.ocr-ico { font-size: 4rem; animation: bob 1.4s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-8px) rotate(-4deg); } }
+.ocr-bar { width: 220px; height: 8px; border-radius: 4px; background: var(--card-2); overflow: hidden; }
+.ocr-bar i { display: block; height: 100%; width: 0; background: var(--green); border-radius: 4px; transition: width .3s; }
+.rc-sum { font-family: var(--display); font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.rc-sum.ok { color: var(--green); } .rc-sum.bad { color: var(--orange); }
+.rc { display: grid; grid-template-columns: 24px minmax(0, 1fr) 52px 70px auto; grid-template-areas: "chk main q u p"; gap: 8px; align-items: center; padding: 8px 10px; }
+.rc-chk { grid-area: chk; } .rc-main { grid-area: main; min-width: 0; } .rc-q { grid-area: q; } .rc-u { grid-area: u; } .rc-p { grid-area: p; }
+@media (max-width: 520px) { .rc { grid-template-columns: 24px 52px 70px minmax(0, 1fr); grid-template-areas: "chk main main main" ". q u p"; row-gap: 6px; } .rc-p { justify-self: end; } }
+.rc.new { box-shadow: inset 0 0 0 1.5px var(--orange), var(--shadow); }
+.rc input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--green); flex: none; }
+.rc-name { width: 100%; border: 0; background: transparent; font-weight: 700; padding: 2px 0; outline: none; font-size: 16px; }
+.rc-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rc-src { font-size: .7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, monospace; }
+.rc-cat { border: 0; background: var(--orange-soft); border-radius: 6px; font-size: .8rem; padding: 1px 2px; }
+.rc-q { width: 100%; border: 0; background: var(--card-2); border-radius: 8px; padding: 7px 4px; text-align: right; font-size: 16px; }
+.rc-u { width: 100%; border: 0; background: var(--card-2); border-radius: 8px; padding: 7px 2px; font-size: .85rem; }
+.rc-p { display: flex; align-items: center; background: var(--card-2); border-radius: 8px; padding-right: 6px; }
+.rc-p input { width: 52px; border: 0; background: transparent; padding: 7px 3px; text-align: right; font-weight: 700; outline: none; font-size: 16px; }
+.rc-p i { font-style: normal; color: var(--muted); font-size: .8rem; }

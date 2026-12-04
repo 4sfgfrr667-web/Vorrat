@@ -10,8 +10,9 @@ Web-App für Vorrat, Haltbarkeit, Rezepte und Einkaufsliste. Läuft im Browser a
 - **Portionen ×0,5 bis ×10**, Fehlendes landet auf der Liste (abzüglich Vorrat und dem, was schon draufsteht; Dosen/Stück werden aufgerundet)
 - **„Gekocht“** zieht die Zutaten aus dem Vorrat ab (das Älteste zuerst)
 - **Schnelleingabe** auf der Liste: „2 l Milch“, „Paprika 3“; neue Artikel bekommen eine geratene Kategorie
-- **Abhaken → landet automatisch im Vorrat** mit passendem Ablaufdatum (mit Rückgängig)
-- **Einfrieren** ❄️ und **Reste** 🍱 nach dem Kochen
+- **Abhaken → Einkaufswagen** 🛒, am Ende mit einem Tipp in den Vorrat
+- **Kassenbon scannen** 🧾: Foto vom Bon → Positionen mit Preis werden erkannt, mit dem Wagen abgeglichen, neue Produkte angelegt (Texterkennung läuft im Browser, nichts wird hochgeladen)
+- **Reste** 🍱 nach dem Kochen
 - **Wochenplan** beim Herd: ✨ füllt automatisch, 🛒 kauft für die ganze Woche ein
 - **Barcode-Scanner** (Open Food Facts), **Rezept aus Text** 📋, **Saisonkalender** 🌱
 - **Mehrere Haushalte**, jeder als eigene Datei im Repo

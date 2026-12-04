@@ -390,13 +390,16 @@ function setOpened(item, opened) {
   }
 }
 
-// ---------------------------------------------------------------- Einfrieren
-const freezeDays = p => p.freezeDays ?? 90;
-const thawDays = p => p.categoryId === 'cat-fleisch' ? 1 : 2;
-function setFrozen(item, on) {
-  const p = prod(item.productId);
-  if (on && !item.frozen) { item.frozen = true; item.frozenAt = today(); item.preFreezeExpires = item.expiresAt; item.expiresAt = addDays(today(), freezeDays(p)); }
-  else if (!on && item.frozen) { item.frozen = false; delete item.frozenAt; item.expiresAt = addDays(today(), thawDays(p)); }
+// ---------------------------------------------------------------- Einkaufswagen → Vorrat
+function buyIntoPantry(productId, qty, unit, price) {
+  const item = newPantryItem(productId, qty, unit);
+  const pu = { id: uid(), productId, qty, unit, price: price ?? null, date: today(), updatedAt: now() };
+  item.purchaseId = pu.id;
+  data.pantry.push(item); data.purchases.push(pu);
+  return item;
+}
+function cartToPantry(items) {
+  for (const s of items) { buyIntoPantry(s.productId, s.qty, s.unit, s.price); removeRec('shopping', s.id); }
 }
 
 // ---------------------------------------------------------------- Reste
@@ -433,7 +436,7 @@ function restockPass() {
     if (any) { p.everStocked = true; p.restockMuted = false; }
     if (!p.everStocked || p.restockMuted || !isStaple(p)) continue;
     const low = p.minQty > 0 ? haveQty(p.id, p.unit).qty < p.minQty : !any;
-    if (!low || data.shopping.some(s => !s.checked && s.productId === p.id)) continue;
+    if (!low || data.shopping.some(s => s.productId === p.id)) continue;
     const last = data.purchases.filter(x => x.productId === p.id).sort((a, b) => b.date.localeCompare(a.date))[0];
     const s = addToShopping(p.id, last ? last.qty : Math.max(1, p.minQty || 1), last ? last.unit : p.unit);
     s.auto = true;
@@ -578,7 +581,8 @@ function setRefPrice(productId, price, qty, unit) {
   p.updatedAt = now();
 }
 const priceVal = v => String(v).trim() === '' ? null : Math.max(0, num(v));
-const priceStr = v => v == null || !isFinite(v) ? '' : round(v, 2).toLocaleString('de-AT');
+const priceStr = v => v == null || !isFinite(v) ? '' : round(v, 2).toLocaleString('de-AT', { useGrouping: false, minimumFractionDigits: 2 });
+const numStr = v => round(v, 3).toLocaleString('de-AT', { useGrouping: false });
 
 function addToShopping(productId, qty, unit, recipeId) {
   const ex = data.shopping.find(s => !s.checked && s.productId === productId && compatible(s.unit, unit));
@@ -732,7 +736,7 @@ function itemRow(i) {
   return `<div class="item lvl-${lv}" data-action="pantry-edit" data-id="${i.id}">
     <div class="emoji">${cat(p.categoryId).emoji}</div>
     <div class="grow">
-      <div class="item-name">${esc(p.name)}${i.frozen ? ' <span class="ico" title="Eingefroren">❄️</span>' : ''}${i.opened && !i.frozen ? '<span class="tag opened">offen</span>' : ''}</div>
+      <div class="item-name">${esc(p.name)}${i.opened ? '<span class="tag opened">offen</span>' : ''}</div>
       <div class="item-meta">${fmtQty(i.qty, i.unit)}${(() => { const v = itemValue(i); return v != null ? ` · ≈ ${money(v)}` : ''; })()} · ${age === 0 ? 'heute gekauft' : age === 1 ? 'seit gestern' : `seit ${age} Tagen`} · bis ${fmtDate(i.expiresAt)}</div>
       <div class="fresh"><span style="width:${freshPct(i)}%"></span></div>
     </div>
@@ -781,7 +785,7 @@ function listRow(s) {
   const meta = [
     recs.length ? recs.map(r => `<span class="tag rec">${r.emoji || '🍽'} ${esc(r.name)}</span>`).join('') : '',
     !s.checked && (have.qty > 0 || have.other.length) ? `daheim: ${[have.qty > 0 ? fmtQty(have.qty, s.unit) : '', ...have.other].filter(Boolean).join(', ')}` : '',
-    s.checked ? '→ im Vorrat' : '',
+    '',
   ].filter(Boolean).join(' ');
   return `<div class="li ${s.checked ? 'done' : ''}">
     <button class="check" data-action="toggle-check" data-id="${s.id}" aria-label="Abhaken"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
@@ -793,7 +797,7 @@ function listRow(s) {
   </div>`;
 }
 function priceField(s) {
-  const pu = s.purchaseId && data.purchases.find(x => x.id === s.purchaseId);
+  const pu = { price: s.price ?? (s.purchaseId && data.purchases.find(x => x.id === s.purchaseId)?.price) };
   const e = estPrice(s.productId, s.qty, s.unit);
   return `<div class="price-in"><span class="li-qty">${fmtQty(s.qty, s.unit)}</span><label><input inputmode="decimal" enterkeyhint="done" aria-label="Preis" placeholder="${e != null ? round(e, 2).toLocaleString('de-AT') : 'Preis'}" value="${pu && pu.price ? round(pu.price, 2).toLocaleString('de-AT') : ''}" data-change="price" data-id="${s.id}"><i>${esc(data.settings?.currency || '€')}</i></label></div>`;
 }
@@ -820,8 +824,8 @@ function viewList() {
   }).join('');
   const ests = open.map(s => estPrice(s.productId, s.qty, s.unit));
   const estSum = ests.reduce((a, v) => a + (v || 0), 0), unknown = ests.filter(v => v == null).length;
-  const paid = done.reduce((a, s) => a + (data.purchases.find(x => x.id === s.purchaseId)?.price || 0), 0);
-  return `<div class="view-head"><div><h1>Einkauf</h1><p>${open.length ? `${open.length} offen` : 'Alles erledigt'}${open.length && estSum > 0 ? ` · ≈ ${money(estSum)}${unknown ? ` <span class="muted">(+${unknown} ohne Preis)</span>` : ''}` : ''}${done.length ? ` · ${done.length} im Korb` : ''}</p></div></div>
+  const paid = done.reduce((a, s) => a + (s.price || 0), 0);
+  return `<div class="view-head"><div><h1>Einkauf</h1><p>${open.length ? `${open.length} offen` : 'Alles erledigt'}${open.length && estSum > 0 ? ` · ≈ ${money(estSum)}${unknown ? ` <span class="muted">(+${unknown} ohne Preis)</span>` : ''}` : ''}${done.length ? ` · ${done.length} im Wagen` : ''}</p></div><button class="icon-round" data-action="receipt" aria-label="Kassenbon scannen" title="Kassenbon">🧾</button></div>
     <div class="card quick">
       <form class="quick-row" data-form="quick-add" autocomplete="off">
         <input class="input grow" id="quick-input" list="dl-products" placeholder="Was brauchst du?" data-input="quick">
@@ -832,8 +836,9 @@ function viewList() {
     </div>
     ${productDatalist()}
     ${sugg.length ? `<div class="section-title"><span>💡 Passt zum Vorrat</span><button class="btn ghost small" data-action="goto" data-tab="rezepte">alle</button></div><div class="sugg-strip">${sugg.map(suggCard).join('')}</div>` : ''}
-    ${open.length ? groups : `<div class="empty"><span class="big">🛒</span>Die Liste ist leer.<br>Tipp oben etwas ein oder wähle ein Rezept.</div>`}
-    ${done.length ? `<div class="section-title"><span>✓ Im Korb – schon im Vorrat${paid > 0 ? ` · ${money(paid)}` : ''}</span><button class="btn ghost small" data-action="clear-done">Leeren</button></div><div class="stack">${done.map(listRow).join('')}</div>` : ''}`;
+    ${open.length ? groups : done.length ? '' : `<div class="empty"><span class="big">🛒</span>Die Liste ist leer.<br>Tipp oben etwas ein oder wähle ein Rezept.</div>`}
+    ${done.length ? `<div class="section-title"><span>🛒 Im Wagen${paid > 0 ? ` · ${money(paid)}` : ''}</span></div><div class="stack">${done.map(listRow).join('')}</div>
+    <div class="cart-actions"><button class="btn" data-action="receipt" aria-label="Kassenbon scannen">🧾 Bon</button><button class="btn primary" data-action="cart-to-pantry">✓ In den Vorrat</button></div>` : ''}`;
 }
 function productDatalist() {
   return `<datalist id="dl-products">${[...data.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
@@ -1047,6 +1052,165 @@ async function handleBarcode(code, ctx) {
 }
 const SCAN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 8v8M11 8v8M13.5 8v8M16 8v8"/></svg>';
 
+// ---------------------------------------------------------------- Kassenbon scannen
+// Foto → Texterkennung (Tesseract, läuft im Browser) → Positionen mit Preis → Abgleich mit Wagen & Artikeln
+function parseReceipt(text) {
+  const items = []; let pendingName = null, pendingQty = null, total = null, deposit = 0;
+  const P = '(-?\\d{1,4}[.,]\\d{2})';
+  const PRICE = new RegExp(P + '\\s*(?:[A-D]|\\*|EUR|€)?\\s*$', 'i');
+  const SKIP = /^(zwischensumme|bar\b|bankomat|karte|kredit|maestro|visa|mastercard|debit|rückgeld|retour|gegeben|mwst|ust|netto|brutto|steuer|uid|atu\d|filiale|kassa|kasse|bon\b|beleg|datum|danke|tel\b|www|zahlung|betrag|anzahl|artikel\b|treuepunkte|ihr vorteil|sie sparen)/i;
+  for (let l of String(text).split('\n')) {
+    l = l.replace(/[|]/g, ' ').replace(/(\d)\s+([.,])\s*(\d)/g, '$1$2$3').replace(/(\d[.,])\s+(\d)/g, '$1$2').replace(/(\d[.,]\d?)[Oo]/g, '$10').replace(/\s+/g, ' ').trim();
+    if (!l) continue;
+    if (/^(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l)) { const m = l.match(PRICE); if (m) total = num(m[1]); break; }
+    if (SKIP.test(l) || /^[-=_*.~ ]+$/.test(l)) continue;
+    // „2 x 0,99“ oder „2 x 0,99   1,98“
+    let m = l.match(new RegExp('^(\\d+)\\s*(?:stk|st)?\\.?\\s*[xX×*]\\s*' + P + '(?:\\s+' + P + ')?'));
+    if (m) {
+      const n = +m[1], up = num(m[2]);
+      if (m[3] && pendingName) { items.push({ text: pendingName, qty: n, price: num(m[3]) }); pendingName = null; continue; }
+      const prev = items[items.length - 1];
+      if (prev && Math.abs(prev.price - n * up) < 0.02 && !prev.counted) { prev.qty = n; prev.counted = true; } else pendingQty = n;
+      continue;
+    }
+    // „0,812 kg x 1,69 EUR/kg   1,37“
+    m = l.match(new RegExp('^(\\d+[.,]\\d+)\\s*(kg|g)\\s*[xX×*].*?' + P + '\\s*[A-D*]?\\s*$', 'i'));
+    if (m) {
+      const w = { qty: num(m[1]), unit: m[2].toLowerCase(), price: num(m[3]), counted: true };
+      if (pendingName) { items.push({ text: pendingName, ...w }); pendingName = null; }
+      else if (items.length) Object.assign(items[items.length - 1], w);
+      continue;
+    }
+    m = l.match(PRICE);
+    if (!m) { if (/[a-zäöü]{3,}/i.test(l)) pendingName = l; continue; }
+    const price = num(m[1]); let name = l.slice(0, m.index).trim();
+    if (/pfand|leergut/i.test(name)) { deposit += price; continue; }
+    if (price < 0 || /rabatt|aktion|nachlass|bonus|gutschein|minus|ersparnis/i.test(name)) { const prev = items[items.length - 1]; if (prev) prev.price = round(prev.price - Math.abs(price), 2); continue; }
+    if (!/[a-zäöü]{2,}/i.test(name)) { if (!pendingName) continue; name = pendingName; }
+    pendingName = null;
+    items.push({ text: name, qty: pendingQty || 1, price, counted: !!pendingQty });
+    pendingQty = null;
+  }
+  return { items, total, deposit: round(deposit, 2) };
+}
+const BRANDS = /\b(clever|ja!?|natürlich|nat\.?|spar|s-?budget|billa|bio|zurück zum ursprung|zzu|milfina|hofer|lidl|penny|merkur|premium|vegavita|natur ?pur|simply|gut ?& ?günstig|k-classic|alnatura|dm|bevola|denree)\b/gi;
+const SIZE = /\b\d+([.,]\d+)?\s*(%|g|kg|ml|l|cl|st|stk|stück|lg|rollen|er|x)\b/gi;
+function receiptSize(t) {
+  const m = String(t).match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|cl)\b/i);
+  if (!m) return null;
+  let q = num(m[1]), u = m[2].toLowerCase(); if (u === 'cl') { q *= 10; u = 'ml'; }
+  return { qty: q, unit: u };
+}
+function cleanReceiptName(t) {
+  const c = String(t).replace(BRANDS, ' ').replace(SIZE, ' ').replace(/[^A-Za-zÄÖÜäöüß\- ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return c.toLowerCase().replace(/(^|[\s-])\S/g, x => x.toUpperCase());
+}
+const fold = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss');
+const letters = s => fold(s).replace(/[^a-z]/g, '');
+function matchProduct(text, preferIds = []) {
+  const clean = cleanReceiptName(text), key = letters(clean), toks = fold(clean).split(/[^a-z]+/).filter(w => w.length >= 3);
+  let best = null, bestScore = 0;
+  for (const p of data.products) {
+    if (p.leftover) continue;
+    let sc = 0;
+    if ((p.aliases || []).includes(key)) sc = 1000;
+    else {
+      const pn = letters(p.name);
+      if (pn.length >= 4 && key.includes(pn)) sc = 50 + pn.length;
+      else {
+        const pt = fold(p.name).split(/[^a-z]+/).filter(w => w.length >= 3).map(w => w.replace(/(en|n|e|s)$/, ''));
+        if (pt.length && pt.every(w => w.length >= 3 && toks.some(t => t.startsWith(w) || (w.startsWith(t) && t.length >= 4)))) sc = 30 + pt.join('').length;
+      }
+    }
+    if (sc && preferIds.includes(p.id)) sc += 10;
+    if (sc > bestScore) { bestScore = sc; best = p; }
+  }
+  return best;
+}
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve();
+  return new Promise((ok, fail) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js'; sc.onload = ok; sc.onerror = fail; document.head.appendChild(sc); });
+}
+function prepImage(file) {
+  return new Promise((ok, fail) => {
+    const img = new Image();
+    img.onload = () => {
+      const sc = Math.min(1, 2000 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = img.width * sc; c.height = img.height * sc;
+      const x = c.getContext('2d'); x.filter = 'grayscale(1) contrast(1.6)'; x.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src); ok(c);
+    };
+    img.onerror = fail; img.src = URL.createObjectURL(file);
+  });
+}
+function pickReceipt() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = () => inp.files[0] && readReceipt(inp.files[0]);
+  inp.click();
+}
+async function readReceipt(file) {
+  const ov = document.createElement('div'); ov.className = 'scanner ocr'; ov.id = 'ocr';
+  ov.innerHTML = `<div class="ocr-box"><div class="ocr-ico">🧾</div><div class="ocr-bar"><i id="ocr-p"></i></div></div><button class="cook-x scan-x" data-action="ocr-close" aria-label="Abbrechen">✕</button>`;
+  document.body.appendChild(ov);
+  const prog = v => { const el = $('#ocr-p'); if (el) el.style.width = Math.round(v * 100) + '%'; };
+  try {
+    prog(0.03);
+    const [canvas] = await Promise.all([prepImage(file), loadTesseract()]);
+    prog(0.1);
+    const worker = await Tesseract.createWorker('deu', 1, { logger: m => { if (m.status === 'recognizing text') prog(0.15 + m.progress * 0.85); else if (/load/.test(m.status) && m.progress) prog(0.05 + m.progress * 0.1); } });
+    scan.ocr = worker;
+    const { data: { text } } = await worker.recognize(canvas);
+    await worker.terminate(); scan.ocr = null;
+    if (!$('#ocr')) return;
+    ov.remove();
+    showReceipt(parseReceipt(text));
+  } catch (e) {
+    console.error(e);
+    if ($('#ocr')) { $('.ocr-ico', ov).textContent = '⚠️'; setTimeout(() => ov.remove(), 1600); }
+  }
+}
+/** Prüf-Ansicht: erkannte Positionen + Wagen-Einträge ohne Bon-Zeile */
+function showReceipt({ items, total, deposit = 0 }) {
+  const cart = data.shopping.filter(s => s.checked);
+  const cartIds = cart.map(s => s.productId);
+  const used = new Set();
+  const rows = items.map(it => {
+    const p = matchProduct(it.text, cartIds);
+    const cs = p && cart.find(s => s.productId === p.id && !used.has(s.id));
+    if (cs) used.add(cs.id);
+    const size = receiptSize(it.text);
+    let qty = it.qty, unit = it.unit || null;
+    if (p && !unit) {
+      if (size && baseOf(size.unit) === baseOf(p.unit) && !COUNT_UNITS.includes(p.unit)) { qty = fromBase(toBase(size.qty * it.qty, size.unit), p.unit); unit = p.unit; }
+      else if (cs && COUNT_UNITS.includes(cs.unit)) { unit = cs.unit; }
+      else unit = p.unit;
+    }
+    if (!p && !unit) { if (size) { qty = size.qty * it.qty; unit = size.unit; } else unit = 'Stk'; }
+    if ((unit === 'ml' || unit === 'g') && qty >= 1000 && Math.abs(qty % 1000) < 1e-9) { qty /= 1000; unit = unit === 'ml' ? 'l' : 'kg'; }
+    const name = p ? p.name : cleanReceiptName(it.text) || it.text;
+    return { src: it.text, name, isNew: !p, cat: p ? p.categoryId : guessCat(name), qty: round(qty, 3), unit, price: it.price, cartId: cs?.id || null };
+  });
+  for (const s of cart) if (!used.has(s.id)) rows.push({ src: '', name: prod(s.productId)?.name, isNew: false, cat: prod(s.productId)?.categoryId, qty: s.qty, unit: s.unit, price: s.price ?? null, cartId: s.id });
+  ui.receipt = { rows, total };
+  const sum = rows.reduce((a, r) => a + (r.price || 0), 0);
+  const okSum = total != null && Math.abs(sum + deposit - total) < 0.05;
+  openSheet(`<div class="sheet-head"><span class="emoji">🧾</span><h2>${rows.length}</h2><div class="rc-sum ${total == null ? '' : okSum ? 'ok' : 'bad'}">${money(sum)}${total != null ? (okSum ? ' ✓' : ` / ${money(total)}`) : ''}</div></div>
+    <form data-form="receipt-save" autocomplete="off">
+      ${productDatalist()}
+      <div class="stack">${rows.map((r, k) => `<div class="card rc ${r.isNew ? 'new' : ''}">
+        <input type="checkbox" class="rc-chk" name="on${k}" checked aria-label="Übernehmen">
+        <div class="rc-main">
+          <input class="rc-name" name="n${k}" list="dl-products" value="${esc(r.name)}" data-input="rc-name" data-k="${k}">
+          <div class="rc-meta">${r.src ? `<span class="rc-src">${esc(r.src)}</span>` : '<span class="rc-src">🛒</span>'}<select name="c${k}" class="rc-cat" ${r.isNew ? '' : 'hidden'}>${sortedCats().map(c => `<option value="${c.id}" ${c.id === r.cat ? 'selected' : ''}>${c.emoji}</option>`).join('')}</select></div>
+        </div>
+        <input class="rc-q" name="q${k}" inputmode="decimal" value="${numStr(r.qty)}" aria-label="Menge">
+        <select class="rc-u" name="u${k}" aria-label="Einheit">${UNITS.map(u => `<option ${u === r.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>
+        <label class="rc-p"><input name="p${k}" inputmode="decimal" value="${r.price != null ? priceStr(r.price) : ''}" placeholder="–" aria-label="Preis"><i>${esc(data.settings?.currency || '€')}</i></label>
+      </div>`).join('')}</div>
+      <div class="sheet-actions"><button class="btn primary" type="submit">✓ In den Vorrat</button></div>
+    </form>`);
+}
+
 // ---------------------------------------------------------------- Rezept aus Text
 function parseRecipeText(text) {
   const ings = [], steps = [];
@@ -1201,9 +1365,9 @@ function sheetPantryEdit(id) {
   openSheet(`
     <div class="sheet-head"><div class="emoji">${c.emoji}</div><h2>${esc(p.name)}</h2></div>
     <form data-form="pantry-save" data-id="${i.id}">
-      <div class="states">
-        <button type="button" class="state ${i.opened ? 'on' : ''}" data-action="state-open" data-id="${i.id}"><span>📦</span><b>Offen</b><small>${i.opened ? fmtDate(i.openedAt) : `+${openedDays(p)} T.`}</small></button>
-        <button type="button" class="state ${i.frozen ? 'on' : ''}" data-action="state-frozen" data-id="${i.id}"><span>❄️</span><b>Gefroren</b><small>${i.frozen ? fmtDate(i.frozenAt) : `+${freezeDays(p)} T.`}</small></button>
+      <div class="card" style="padding:14px;margin-bottom:16px">
+        <div class="row"><div class="grow"><b>Angebrochen / geöffnet</b><div class="hint" id="open-hint">${i.opened ? `seit ${fmtDate(i.openedAt)} offen` : `danach noch ${openedDays(p)} Tage haltbar`}</div></div>
+        <label class="switch"><input type="checkbox" name="opened" ${i.opened ? 'checked' : ''} data-change="toggle-open" data-id="${i.id}"><span></span></label></div>
       </div>
       <div class="row" style="gap:8px"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(i.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', i.unit)}</label></div>
       <label class="field"><span>Haltbar bis</span><input class="input" type="date" name="expiresAt" value="${i.expiresAt}"></label>
@@ -1682,15 +1846,13 @@ const actions = {
     for (const g of ings) {
       rows.insertAdjacentHTML('beforeend', ui.ingRowTpl);
       const r = rows.lastElementChild;
-      $('[name=iname]', r).value = g.name; $('[name=iqty]', r).value = g.qty ? round(g.qty, 3).toLocaleString('de-AT') : '';
+      $('[name=iname]', r).value = g.name; $('[name=iqty]', r).value = g.qty ? numStr(g.qty) : '';
       const sel = $('[name=iunit]', r); if (UNITS.includes(g.unit)) sel.value = g.unit;
     }
     if (steps.length) { const n = $('.sheet [name=notes]'); n.value = (n.value ? n.value.trim() + '\n' : '') + steps.map((x, k) => `${k + 1}. ${x}`).join('\n'); }
     toast(`✓ ${ings.length} + ${steps.length}`);
   },
   'toast-extra': () => { const f = ui.toastExtra; $('#toast').classList.remove('show'); ui.toastExtra = null; if (f) f(); },
-  'state-open': el => { const i = data.pantry.find(x => x.id === el.dataset.id); setOpened(i, !i.opened); commit(i); sheetPantryEdit(i.id); },
-  'state-frozen': el => { const i = data.pantry.find(x => x.id === el.dataset.id); setFrozen(i, !i.frozen); commit(i); sheetPantryEdit(i.id); },
   undo: () => { const u = ui.lastUndo; $('#toast').classList.remove('show'); if (u) u(); },
   'sync-now': () => { if (Sync.configured()) Sync.run(true); else { navigate('mehr'); setTimeout(sheetGithub, 50); } },
   'sync-all': () => Sync.run(true),
@@ -1745,28 +1907,28 @@ const actions = {
     const p = prod(s.productId);
     if (!s.checked) {
       learnCatOrder(p.categoryId);
-      const item = newPantryItem(s.productId, s.qty, s.unit);
-      const pu = { id: uid(), productId: s.productId, qty: s.qty, unit: s.unit, price: null, date: today(), updatedAt: now() };
-      item.purchaseId = pu.id;
-      data.pantry.push(item); data.purchases.push(pu);
-      s.checked = true; s.checkedAt = now(); s.pantryItemId = item.id; s.purchaseId = pu.id;
+      s.checked = true; s.checkedAt = now();
       if (navigator.vibrate) navigator.vibrate(15);
-      commit(s, item);
-      toast(`${esc(p.name)} → Vorrat (bis ${fmtDate(item.expiresAt)})`, () => { actions['toggle-check']({ dataset: { id: s.id } }); });
+      commit(s);
     } else {
-      if (s.pantryItemId && data.pantry.find(x => x.id === s.pantryItemId)) removeRec('pantry', s.pantryItemId);
-      if (s.purchaseId && data.purchases.find(x => x.id === s.purchaseId)) removeRec('purchases', s.purchaseId);
-      s.checked = false; delete s.checkedAt; delete s.pantryItemId; delete s.purchaseId;
+      s.checked = false; delete s.checkedAt;
       commit(s);
     }
   },
   'list-edit': el => sheetListEdit(el.dataset.id),
+  receipt: () => pickReceipt(),
+  'ocr-close': () => { try { scan.ocr?.terminate(); } catch (e) { } scan.ocr = null; $('#ocr')?.remove(); },
+  'cart-to-pantry': () => {
+    const undo = snapshot();
+    const cart = data.shopping.filter(s => s.checked);
+    cartToPantry(cart); commit();
+    toast(`🧺 ${cart.length} → Vorrat`, undo);
+  },
   'list-delete': el => {
     const undo = snapshot(); const s = data.shopping.find(x => x.id === el.dataset.id);
     if (s?.auto) { const p = prod(s.productId); if (p) { p.restockMuted = true; p.updatedAt = now(); } }
     removeRec('shopping', el.dataset.id); closeSheet(); commit(); toast('Entfernt', undo);
   },
-  'clear-done': () => { const undo = snapshot(); data.shopping.filter(s => s.checked).forEach(s => removeRec('shopping', s.id)); commit(); toast('Korb geleert – alles bleibt im Vorrat', undo); },
   'quick-cat': el => { ui.quickCat = el.dataset.id; updateQuickInfo(); $('#quick-input')?.focus(); },
 
   // Rezepte
@@ -1919,6 +2081,25 @@ const actions = {
 
 // ---------------------------------------------------------------- Formulare
 const forms = {
+  'receipt-save': f => {
+    const undo = snapshot(); const rows = ui.receipt.rows; let n = 0;
+    rows.forEach((r, k) => {
+      if (!f['on' + k].checked) return;
+      const name = f['n' + k].value.trim(); if (!name) return;
+      const existed = prodByName(name);
+      const unit = f['u' + k].value, qty = num(f['q' + k].value) || 1, price = priceVal(f['p' + k].value);
+      const p = ensureProduct(name, existed ? null : f['c' + k].value, unit);
+      if (!existed) { p.categoryId = f['c' + k].value; p.unit = unit; }
+      if (r.src) { const key = letters(cleanReceiptName(r.src)); if (key && letters(p.name) !== key) { p.aliases = [...new Set([...(p.aliases || []), key])]; } }
+      p.updatedAt = now();
+      buyIntoPantry(p.id, qty, unit, price);
+      if (r.cartId) removeRec('shopping', r.cartId);
+      else { const cs = data.shopping.find(s => s.checked && s.productId === p.id); if (cs) removeRec('shopping', cs.id); }
+      n++;
+    });
+    closeSheet(); commit();
+    toast(`🧺 ${n} → Vorrat`, undo);
+  },
   'quick-add': f => {
     const inp = $('#quick-input');
     const { name, qty, unit } = parseQuick(inp.value);
@@ -2046,6 +2227,7 @@ document.addEventListener('input', e => {
   if (k === 'pantry-q') { ui.pantryQ = e.target.value; render(); }
   else if (k === 'recipe-q') { ui.recipeQ = e.target.value; render(); }
   else if (k === 'quick') updateQuickInfo();
+  else if (k === 'rc-name') { const card = e.target.closest('.rc'); const known = !!prodByName(e.target.value); card.classList.toggle('new', !known); $('.rc-cat', card).hidden = known; }
   else if (k === 'pa-name') updatePantryAddForm(e.target.form);
   else if (k === 'ing-name') {
     // Einheit des bekannten Artikels übernehmen
@@ -2068,10 +2250,8 @@ document.addEventListener('change', e => {
     c[t.dataset.field] = t.value === '' ? undefined : num(t.value); commit(c);
   } else if (k === 'price') {
     const sh = data.shopping.find(x => x.id === t.dataset.id); if (!sh) return;
-    let pu = sh.purchaseId && data.purchases.find(x => x.id === sh.purchaseId);
-    if (!pu) { pu = { id: uid(), productId: sh.productId, qty: sh.qty, unit: sh.unit, date: today() }; data.purchases.push(pu); sh.purchaseId = pu.id; }
-    pu.price = t.value.trim() === '' ? null : Math.max(0, num(t.value));
-    commit(pu, sh);
+    sh.price = priceVal(t.value);
+    commit(sh);
   } else if (k === 'currency') {
     data.settings.currency = t.value.trim() || '€'; data.metaUpdatedAt = now(); commit();
   } else if (k === 'warn-days') {
@@ -2159,10 +2339,13 @@ async function importRecipeFile() {
 // ---------------------------------------------------------------- Start
 function init() {
   ensureHousehold();
-  // abgehakte Einträge, die älter als 24 h sind, aufräumen
-  const old = data.shopping.filter(s => s.checked && now() - (s.checkedAt || 0) > 86400000);
-  old.forEach(s => removeRec('shopping', s.id));
-  if (old.length) saveHH(config.active, data);
+  // alte Version: abgehakte Einträge waren schon im Vorrat → nur aus der Liste nehmen
+  const moved = data.shopping.filter(s => s.checked && s.pantryItemId);
+  moved.forEach(s => removeRec('shopping', s.id));
+  // vergessener Einkaufswagen (> 12 h) → von selbst in den Vorrat
+  const stale = data.shopping.filter(s => s.checked && !s.pantryItemId && now() - (s.checkedAt || 0) > 12 * 3600000);
+  if (stale.length) cartToPantry(stale);
+  if (moved.length || stale.length) saveHH(config.active, data);
   render();
   Sync.set(Sync.configured() ? 'ok' : 'off');
   if (Sync.configured()) Sync.run(true);
