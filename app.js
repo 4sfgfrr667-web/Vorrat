@@ -1063,8 +1063,11 @@ function parseReceipt(text) {
   const DISCOUNT = /rabatt|aktion|nachlass|bonus|gutschein|minus|ersparnis|korrektur|preisred/i;
   let lines = String(text).split('\n').map(l => l.replace(/[|]/g, ' ').replace(/(\d)\s+([.,])\s*(\d)/g, '$1$2$3').replace(/(\d[.,])\s+(\d)/g, '$1$2').replace(/(\d[.,]\d?)[Oo]/g, '$10').replace(/\s+/g, ' ').trim()).filter(Boolean);
   // Kopf überspringen, wenn „Datum“ vor der Summe steht (z. B. Billa)
-  const iSum = lines.findIndex(l => /^(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l));
-  const iDat = lines.findIndex(l => /^datum\b/i.test(l));
+  // Störzeichen am Zeilenanfang (Hintergrund/Rand im Foto) entfernen: kurze Großbuchstaben-/Zeichen-Fetzen
+  lines = lines.map(l => l.replace(/^(?:(?:[^A-Za-zÄÖÜäöüß0-9\s]{1,3}|[A-ZÄÖÜ]{1,3}|[a-z]{1,2})\s+)+(?=\S{2,})/, m => /^(IC|CV)\s/.test(m) ? m : ''));
+  const isSum = l => /^(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l);
+  const iSum = lines.findIndex(isSum);
+  const iDat = lines.findIndex(l => /\bdatum\b/i.test(l));
   if (iDat >= 0 && iSum > iDat) lines = lines.slice(iDat + 1);
   const items = []; let pendingName = null, pendingQty = null, pendingW = null, total = null, deposit = 0;
   const names = [], prices = []; // für Bons, bei denen Namen und Preise getrennt erkannt wurden
@@ -1087,8 +1090,18 @@ function parseReceipt(text) {
     pendingW = null; pendingQty = null;
   };
   for (const l of lines) {
-    if (/^(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l)) { const m = l.match(PRICE); if (m) total = num(m[1]); break; }
+    if (isSum(l)) { const m = l.match(/(\d{1,4}[.,]\d{2})/g); if (m) total = num(m[m.length - 1]); break; }
     if (SKIP.test(l) || /^[-=_*.~ ]+$/.test(l)) continue;
+    // Billa & Co.: „Name  B  2.49“ – Steuerkürzel vor dem Preis; Müll dahinter wird ignoriert („1.5158“, „1.49%“, „0.59 PA“)
+    const tx = [...l.matchAll(/\s([A-H])\s+(-?)\s?(\d{1,4})[.,](\d{2})/g)].pop();
+    if (tx && /[a-zäöüß]{2,}/i.test(l.slice(0, tx.index))) {
+      let name = l.slice(0, tx.index).trim();
+      let price = num(tx[3] + '.' + tx[4]) * (tx[2] ? -1 : 1);
+      if (/\d\s?%$/.test(name)) price = -Math.abs(price); // „Preiskorrektur 30% B 1.50“ (Minus nicht erkannt)
+      pendingName = null;
+      take(name, price);
+      continue;
+    }
     // „2 x 1,23“ (steht bei Billa vor dem Artikel, anderswo danach) – evtl. mit Gesamtpreis
     let m = l.match(new RegExp('^(\\d+)\\s*(?:stk|st)?\\.?\\s*[xX×*]\\s*' + P + '(?:\\s+' + P + ')?'));
     if (m) {
@@ -1148,10 +1161,12 @@ function matchProduct(text, preferIds = []) {
     if ((p.aliases || []).includes(key)) sc = 1000;
     else {
       const pn = letters(p.name);
-      if (pn.length >= 4 && key.includes(pn)) sc = 50 + pn.length;
+      const inCart = preferIds.includes(p.id);
+      if (pn.length >= 4 && key.includes(pn) && (pn.length >= key.length * 0.6 || inCart)) sc = 50 + pn.length;
       else {
         const pt = fold(p.name).split(/[^a-z]+/).filter(w => w.length >= 3).map(w => w.replace(/(en|n|e|s)$/, ''));
         if (pt.length && pt.every(w => w.length >= 3 && toks.some(t => t.startsWith(w) || (w.startsWith(t) && t.length >= 4)))) sc = 30 + pt.join('').length;
+        if (sc && !inCart && pt.join('').length < key.length * 0.45) sc = 0;
       }
     }
     if (sc && preferIds.includes(p.id)) sc += 10;
@@ -1183,25 +1198,34 @@ function pickReceipt() {
     </div>`);
 }
 function receiptPhoto() {
-  closeSheet();
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
-  inp.onchange = () => inp.files[0] && readReceipt(inp.files[0]);
+  let inp = $('#receipt-file');
+  if (!inp) {
+    inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.id = 'receipt-file';
+    inp.style.cssText = 'position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';
+    inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; if (f) readReceipt(f); });
+    document.body.appendChild(inp);
+  }
+  inp.value = '';   // gleiches Foto nochmal wählen löst wieder aus
   inp.click();
-}
-async function receiptText() {
   closeSheet();
-  const t = await dialog({ text: '📋 Bon-Text', input: true, multiline: true, ok: '✓', placeholder: 'Ins Feld tippen → „Text scannen“ (iPhone) oder Text einfügen' });
-  if (t) handleReceiptText(t);
 }
+async function receiptText() { ui.receiptRaw = ''; editReceiptText(); }
 function handleReceiptText(text) {
+  ui.receiptRaw = text;
   const r = parseReceipt(text);
   const cart = data.shopping.filter(s => s.checked);
   if (!r.items.length) {
-    dialog({ text: '🧾 Auf dem Bon wurde nichts erkannt.\n\nTipp: Bon glatt hinlegen, hell und gerade fotografieren – oder „📋 Text“ wählen und am iPhone „Text scannen“ benutzen.', ok: '📋 Text', cancel: 'OK' })
-      .then(ok => { if (ok) receiptText(); else if (cart.length) showReceipt(r); });
+    const readable = String(text).replace(/[^A-Za-zÄÖÜäöüß0-9]/g, '').length > 20;
+    dialog({ text: '🧾 Keine Preise erkannt.\n\n' + (readable ? 'Unter „📝“ siehst du, was gelesen wurde, und kannst es korrigieren.' : 'Tipp: Bon glatt hinlegen, hell, ohne Schatten und gerade fotografieren – oder „📋 Text“ mit „Text scannen“ am iPhone.'), ok: readable ? '📝' : '📋 Text', cancel: 'OK' })
+      .then(ok => { if (ok) editReceiptText(); else if (cart.length) showReceipt(r); });
     return;
   }
   showReceipt(r);
+}
+async function editReceiptText() {
+  closeSheet();
+  const t = await dialog({ text: '📝', input: true, multiline: true, ok: '✓', value: ui.receiptRaw || '', placeholder: 'Ins Feld tippen → „Text scannen“ (iPhone) oder Text einfügen' });
+  if (t) handleReceiptText(t);
 }
 async function readReceipt(file) {
   const ov = document.createElement('div'); ov.className = 'scanner ocr'; ov.id = 'ocr';
@@ -1210,7 +1234,8 @@ async function readReceipt(file) {
   const prog = v => { const el = $('#ocr-p'); if (el) el.style.width = Math.round(v * 100) + '%'; };
   try {
     prog(0.03);
-    const [canvas] = await Promise.all([prepImage(file), loadTesseract()]);
+    const canvas = await prepImage(file).catch(() => { throw new Error('image'); });
+    await loadTesseract();
     prog(0.1);
     const worker = await Tesseract.createWorker('deu', 1, { logger: m => { if (m.status === 'recognizing text') prog(0.15 + m.progress * 0.85); else if (/load/.test(m.status) && m.progress) prog(0.05 + m.progress * 0.1); } });
     scan.ocr = worker;
@@ -1223,7 +1248,8 @@ async function readReceipt(file) {
     console.error(e);
     if (!$('#ocr')) return;
     ov.remove();
-    dialog({ text: '⚠️ Die Texterkennung konnte nicht starten.\n\nBeim ersten Mal braucht sie Internet (WLAN). Alternativ „📋 Text“ mit „Text scannen“ am iPhone.', ok: '📋 Text', cancel: 'OK' }).then(ok => ok && receiptText());
+    const msg = e && e.message === 'image' ? '⚠️ Das Foto konnte nicht geöffnet werden.' : '⚠️ Die Texterkennung konnte nicht starten.\n\nBeim ersten Mal braucht sie Internet (WLAN).';
+    dialog({ text: msg + '\n\nAlternativ „📋 Text“ mit „Text scannen“ am iPhone.', ok: '📋 Text', cancel: 'OK' }).then(ok => ok && receiptText());
   }
 }
 /** Prüf-Ansicht: erkannte Positionen + Wagen-Einträge ohne Bon-Zeile */
@@ -1251,7 +1277,7 @@ function showReceipt({ items, total, deposit = 0 }) {
   ui.receipt = { rows, total };
   const sum = rows.reduce((a, r) => a + (r.price || 0), 0);
   const okSum = total != null && Math.abs(sum + deposit - total) < 0.05;
-  openSheet(`<div class="sheet-head"><span class="emoji">🧾</span><h2>${rows.length}</h2><div class="rc-sum ${total == null ? '' : okSum ? 'ok' : 'bad'}">${money(sum)}${total != null ? (okSum ? ' ✓' : ` / ${money(total)}`) : ''}</div></div>
+  openSheet(`<div class="sheet-head"><span class="emoji">🧾</span><h2>${rows.length}</h2><button class="icon-round" data-action="receipt-edit" aria-label="Erkannten Text ansehen" title="Erkannter Text">📝</button><div class="rc-sum ${total == null ? '' : okSum ? 'ok' : 'bad'}">${money(sum)}${total != null ? (okSum ? ' ✓' : ` / ${money(total)}`) : ''}</div></div>
     ${total != null && !okSum ? `<p class="hint" style="margin:-8px 2px 12px">⚠️ Summe passt nicht – bitte Preise prüfen</p>` : ''}
     <form data-form="receipt-save" autocomplete="off">
       ${productDatalist()}
@@ -1977,6 +2003,7 @@ const actions = {
   receipt: () => pickReceipt(),
   'receipt-photo': () => receiptPhoto(),
   'receipt-text': () => receiptText(),
+  'receipt-edit': () => editReceiptText(),
   'ocr-close': () => { try { scan.ocr?.terminate(); } catch (e) { } scan.ocr = null; $('#ocr')?.remove(); },
   'cart-to-pantry': () => {
     const undo = snapshot();
