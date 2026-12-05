@@ -57,17 +57,18 @@ const DEFAULT_CATEGORIES = [
 
 // Kategorie anhand des Namens raten (für schnelles Hinzufügen)
 const CAT_GUESS = [
+  ['cat-trocken', /yum ?yum|instant|nudelsuppe|fertigsuppe/],
   ['cat-frisch', /milch|sahne|schlag|joghurt|quark|topfen|eier?\b|ei$|hefe|salat|rucola|sprossen|kräuter|petersilie|basilikum|schnittlauch|beeren|erdbeer/],
   ['cat-milch', /käse|gouda|feta|mozzarella|parmesan|butter|crème|creme|schmand|frischkäse|mascarpone|ricotta/],
   ['cat-fleisch', /fleisch|hack|huhn|hühner|hähnchen|pute|rind|schwein|speck|schinken|wurst|salami|fisch|lachs|thunfisch frisch|garnele|shrimp/],
   ['cat-tk', /tiefkühl|tk[- ]|gefroren|eis\b|pommes|erbsen tk|spinat tk/],
   ['cat-konserve', /dose|bohnen|kidney|mais|kichererbsen|linsen dose|thunfisch|kokosmilch|passiert|tomatenmark|pelati|konserve|ananas/],
-  ['cat-obst', /apfel|äpfel|banane|birne|orange|zitrone|limette|tomate|gurke|paprika|zwiebel|knoblauch|kartoffel|karotte|möhre|zucchini|aubergine|brokkoli|kohl|lauch|pilz|champignon|avocado|ingwer|spinat|obst|gemüse|trauben|mango|chili/],
-  ['cat-brot', /brot|semmel|brötchen|toast|tortilla|wrap|baguette|croissant|kuchen|fladen/],
-  ['cat-trocken', /nudel|pasta|spaghetti|penne|reis|mehl|zucker|haferflocken|müsli|linsen|couscous|bulgur|quinoa|grieß|backpulver|nüsse|mandeln/],
+  ['cat-obst', /apfel|äpfel|banane|birne|orange|zitrone|limette|tomate|gurke|paprika|zwiebel|knoblauch|kartoffel|karotte|möhre|zucchini|aubergine|brokkoli|kohl|lauch|pilz|champignon|avocado|ingwer|spinat|obst|gemüse|trauben|mango|chili|clementin|mandarin|kiwi|zitrus|paradeis|wunderling|eissalat|eisberg|radieschen|kohlrabi|lauch|sellerie|melanzani|fenchel|beeren|pfirsich|nektarin|marille|zwetsch|kirsch|melone/],
+  ['cat-brot', /brot|semmel|brötchen|toast|tortilla|wrap|baguette|croissant|kuchen|fladen|wecken|striezel|sandwich|biskuit|kipferl|weckerl|gebäck|krapfen|zopf/],
+  ['cat-trocken', /nudel|pasta|spaghetti|penne|reis|mehl|zucker|haferflocken|müsli|linsen|couscous|bulgur|quinoa|grieß|backpulver|nüsse|mandeln|kerne|sonnenblum|yum|instant|marzipan|schoko|keks|chips|riegel/],
   ['cat-gewuerz', /salz|pfeffer|gewürz|paprikapulver|curry|senf|ketchup|mayo|soja|essig|öl\b|olivenöl|brühe|sauce|soße|honig|marmelade|pesto/],
   ['cat-getraenk', /saft|wasser|bier|wein|cola|limo|kaffee|tee\b|sirup/],
-  ['cat-haushalt', /klopapier|toilettenpapier|spülmittel|waschmittel|seife|shampoo|zahnpasta|müllbeutel|küchenrolle|schwamm/],
+  ['cat-haushalt', /klopapier|toilettenpapier|spülmittel|waschmittel|seife|shampoo|zahnpasta|müllbeutel|küchenrolle|schwamm|beutel|tragetasche|sackerl|alufolie|frischhalte|backpapier/],
 ];
 const guessCat = name => { const n = norm(name); for (const [id, re] of CAT_GUESS) if (re.test(n)) return id; return 'cat-sonst'; };
 const guessUnit = (name, catId) => {
@@ -1055,45 +1056,76 @@ const SCAN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5a1
 // ---------------------------------------------------------------- Kassenbon scannen
 // Foto → Texterkennung (Tesseract, läuft im Browser) → Positionen mit Preis → Abgleich mit Wagen & Artikeln
 function parseReceipt(text) {
-  const items = []; let pendingName = null, pendingQty = null, total = null, deposit = 0;
   const P = '(-?\\d{1,4}[.,]\\d{2})';
-  const PRICE = new RegExp(P + '\\s*(?:[A-D]|\\*|EUR|€)?\\s*$', 'i');
-  const SKIP = /^(zwischensumme|bar\b|bankomat|karte|kredit|maestro|visa|mastercard|debit|rückgeld|retour|gegeben|mwst|ust|netto|brutto|steuer|uid|atu\d|filiale|kassa|kasse|bon\b|beleg|datum|danke|tel\b|www|zahlung|betrag|anzahl|artikel\b|treuepunkte|ihr vorteil|sie sparen)/i;
-  for (let l of String(text).split('\n')) {
-    l = l.replace(/[|]/g, ' ').replace(/(\d)\s+([.,])\s*(\d)/g, '$1$2$3').replace(/(\d[.,])\s+(\d)/g, '$1$2').replace(/(\d[.,]\d?)[Oo]/g, '$10').replace(/\s+/g, ' ').trim();
-    if (!l) continue;
+  const PRICE = new RegExp(P + '\\s*(?:[A-H]|\\*|EUR|€)?\\s*$', 'i');
+  const PRICE_ONLY = new RegExp('^(?:[A-H]\\s+)?' + P + '\\s*(?:[A-H]|\\*)?$', 'i');
+  const SKIP = /^(zwischensumme|bar\b|bankomat|karte|kredit|maestro|visa|mastercard|debit|rückgeld|retour|gegeben|mwst|ust|netto|brutto|steuer|uid|atu\s?\d|filiale|kassa|kasse|bon\b|beleg|datum|uhrzeit|zeit\b|danke|tel\b|www|zahlung|betrag|anzahl|artikel\b|treuepunkte|ihr vorteil|sie sparen|kundenbeleg|trace|terminal|pos-info|as-|capt|contactless|vu-nr|nr\.)/i;
+  const DISCOUNT = /rabatt|aktion|nachlass|bonus|gutschein|minus|ersparnis|korrektur|preisred/i;
+  let lines = String(text).split('\n').map(l => l.replace(/[|]/g, ' ').replace(/(\d)\s+([.,])\s*(\d)/g, '$1$2$3').replace(/(\d[.,])\s+(\d)/g, '$1$2').replace(/(\d[.,]\d?)[Oo]/g, '$10').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // Kopf überspringen, wenn „Datum“ vor der Summe steht (z. B. Billa)
+  const iSum = lines.findIndex(l => /^(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l));
+  const iDat = lines.findIndex(l => /^datum\b/i.test(l));
+  if (iDat >= 0 && iSum > iDat) lines = lines.slice(iDat + 1);
+  const items = []; let pendingName = null, pendingQty = null, pendingW = null, total = null, deposit = 0;
+  const names = [], prices = []; // für Bons, bei denen Namen und Preise getrennt erkannt wurden
+  const take = (name, price) => {
+    if (/pfand|leergut/i.test(name)) { deposit += price; return; }
+    if (price < 0 || DISCOUNT.test(name)) { const prev = items[items.length - 1]; if (prev) prev.price = round(prev.price - Math.abs(price), 2); return; }
+    const it = { text: name, qty: 1, price };
+    flush(it);
+    items.push(it);
+  };
+  // offene Menge/Gewicht passt zum nächsten Artikel (Billa) – sonst zum vorherigen (andere Märkte)
+  const flush = next => {
+    const prev = items[items.length - 1];
+    const fits = (x, v) => x && Math.abs(v - x.total) < 0.05;
+    for (const pd of [pendingW, pendingQty]) {
+      if (!pd) continue;
+      const tgt = next && fits(pd, next.price) ? next : prev && prev.qty === 1 && fits(pd, prev.price) ? prev : null;
+      if (tgt) { tgt.qty = pd.qty; if (pd.unit) tgt.unit = pd.unit; }
+    }
+    pendingW = null; pendingQty = null;
+  };
+  for (const l of lines) {
     if (/^(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l)) { const m = l.match(PRICE); if (m) total = num(m[1]); break; }
     if (SKIP.test(l) || /^[-=_*.~ ]+$/.test(l)) continue;
-    // „2 x 0,99“ oder „2 x 0,99   1,98“
+    // „2 x 1,23“ (steht bei Billa vor dem Artikel, anderswo danach) – evtl. mit Gesamtpreis
     let m = l.match(new RegExp('^(\\d+)\\s*(?:stk|st)?\\.?\\s*[xX×*]\\s*' + P + '(?:\\s+' + P + ')?'));
     if (m) {
       const n = +m[1], up = num(m[2]);
       if (m[3] && pendingName) { items.push({ text: pendingName, qty: n, price: num(m[3]) }); pendingName = null; continue; }
       const prev = items[items.length - 1];
-      if (prev && Math.abs(prev.price - n * up) < 0.02 && !prev.counted) { prev.qty = n; prev.counted = true; } else pendingQty = n;
+      pendingQty = { qty: n, total: n * up };
       continue;
     }
-    // „0,812 kg x 1,69 EUR/kg   1,37“
-    m = l.match(new RegExp('^(\\d+[.,]\\d+)\\s*(kg|g)\\s*[xX×*].*?' + P + '\\s*[A-D*]?\\s*$', 'i'));
+    // Gewicht: „0,506 kg x 2,99 EUR/kg“ (+ evtl. Preis am Ende)
+    m = l.match(/^(\d+[.,]\d+)\s*kg\b.*?[xX×*]\s*(\d+[.,]\d{2})\s*(?:EUR|€)?\s*\/\s*kg(?:\s+(-?\d+[.,]\d{2}))?/i);
     if (m) {
-      const w = { qty: num(m[1]), unit: m[2].toLowerCase(), price: num(m[3]), counted: true };
-      if (pendingName) { items.push({ text: pendingName, ...w }); pendingName = null; }
-      else if (items.length) Object.assign(items[items.length - 1], w);
+      const w = { qty: num(m[1]), up: num(m[2]) };
+      if (m[3]) { if (pendingName) { items.push({ text: pendingName, qty: w.qty, unit: 'kg', price: num(m[3]) }); pendingName = null; } else if (items.length) Object.assign(items[items.length - 1], { qty: w.qty, unit: 'kg' }); }
+      else pendingW = { qty: w.qty, unit: 'kg', total: w.qty * w.up };
       continue;
     }
+    if (/^\d+[.,]\d+\s*kg\b/i.test(l)) continue; // Brutto/Tara-Zeile
+    m = l.match(PRICE_ONLY);
+    if (m) { prices.push(num(m[1])); continue; }
     m = l.match(PRICE);
-    if (!m) { if (/[a-zäöü]{3,}/i.test(l)) pendingName = l; continue; }
-    const price = num(m[1]); let name = l.slice(0, m.index).trim();
-    if (/pfand|leergut/i.test(name)) { deposit += price; continue; }
-    if (price < 0 || /rabatt|aktion|nachlass|bonus|gutschein|minus|ersparnis/i.test(name)) { const prev = items[items.length - 1]; if (prev) prev.price = round(prev.price - Math.abs(price), 2); continue; }
-    if (!/[a-zäöü]{2,}/i.test(name)) { if (!pendingName) continue; name = pendingName; }
+    if (!m) { if (/[a-zäöüß]{3,}/i.test(l)) { pendingName = l; names.push(l); } continue; }
+    let name = l.slice(0, m.index).replace(/\s+[A-H]\s*$/, '').trim();
+    if (!/[a-zäöüß]{2,}/i.test(name)) { if (!pendingName) continue; name = pendingName; }
     pendingName = null;
-    items.push({ text: name, qty: pendingQty || 1, price, counted: !!pendingQty });
-    pendingQty = null;
+    take(name, num(m[1]));
+  }
+  flush(null);
+  // Namen und Preise kamen getrennt (Spalten) → der Reihe nach zusammensetzen
+  if (items.length < 2 && prices.length >= 2 && names.length >= 2) {
+    items.length = 0;
+    const nm = names.filter(n => !/^\d/.test(n));
+    for (let i = 0; i < Math.min(nm.length, prices.length); i++) take(nm[i].replace(/\s+[A-H]\s*$/, ''), prices[i]);
   }
   return { items, total, deposit: round(deposit, 2) };
 }
-const BRANDS = /\b(clever|ja!?|natürlich|nat\.?|spar|s-?budget|billa|bio|zurück zum ursprung|zzu|milfina|hofer|lidl|penny|merkur|premium|vegavita|natur ?pur|simply|gut ?& ?günstig|k-classic|alnatura|dm|bevola|denree)\b/gi;
+const BRANDS = /(?:^|\s)(ic|cv|big|dkih|genusswelt|billa|spar|hofer|lidl|penny)(?=\s|$)|\b(clever|ja!?|natürlich|nat\.?|spar|s-?budget|billa|bio|zurück zum ursprung|zzu|milfina|hofer|lidl|penny|merkur|premium|vegavita|natur ?pur|simply|gut ?& ?günstig|k-classic|alnatura|dm|bevola|denree)\b/gi;
 const SIZE = /\b\d+([.,]\d+)?\s*(%|g|kg|ml|l|cl|st|stk|stück|lg|rollen|er|x)\b/gi;
 function receiptSize(t) {
   const m = String(t).match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|cl)\b/i);
@@ -1102,7 +1134,7 @@ function receiptSize(t) {
   return { qty: q, unit: u };
 }
 function cleanReceiptName(t) {
-  const c = String(t).replace(BRANDS, ' ').replace(SIZE, ' ').replace(/[^A-Za-zÄÖÜäöüß\- ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const c = String(t).replace(BRANDS, ' ').replace(BRANDS, ' ').replace(SIZE, ' ').replace(/\b(stk|stück|st)\b\.?/gi, ' ').replace(/[^A-Za-zÄÖÜäöüß\- ]+/g, ' ').replace(/\s+/g, ' ').trim();
   return c.toLowerCase().replace(/(^|[\s-])\S/g, x => x.toUpperCase());
 }
 const fold = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss');
@@ -1137,16 +1169,39 @@ function prepImage(file) {
     img.onload = () => {
       const sc = Math.min(1, 2000 / Math.max(img.width, img.height));
       const c = document.createElement('canvas'); c.width = img.width * sc; c.height = img.height * sc;
-      const x = c.getContext('2d'); x.filter = 'grayscale(1) contrast(1.6)'; x.drawImage(img, 0, 0, c.width, c.height);
+      const x = c.getContext('2d'); x.filter = 'grayscale(1)'; x.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(img.src); ok(c);
     };
     img.onerror = fail; img.src = URL.createObjectURL(file);
   });
 }
 function pickReceipt() {
+  openSheet(`<div class="sheet-head"><span class="emoji">🧾</span><h2>Kassenbon</h2></div>
+    <div class="rc-pick">
+      <button class="state" data-action="receipt-photo"><span>📷</span><b>Foto</b></button>
+      <button class="state" data-action="receipt-text"><span>📋</span><b>Text</b><small>iPhone: „Text scannen“</small></button>
+    </div>`);
+}
+function receiptPhoto() {
+  closeSheet();
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
   inp.onchange = () => inp.files[0] && readReceipt(inp.files[0]);
   inp.click();
+}
+async function receiptText() {
+  closeSheet();
+  const t = await dialog({ text: '📋 Bon-Text', input: true, multiline: true, ok: '✓', placeholder: 'Ins Feld tippen → „Text scannen“ (iPhone) oder Text einfügen' });
+  if (t) handleReceiptText(t);
+}
+function handleReceiptText(text) {
+  const r = parseReceipt(text);
+  const cart = data.shopping.filter(s => s.checked);
+  if (!r.items.length) {
+    dialog({ text: '🧾 Auf dem Bon wurde nichts erkannt.\n\nTipp: Bon glatt hinlegen, hell und gerade fotografieren – oder „📋 Text“ wählen und am iPhone „Text scannen“ benutzen.', ok: '📋 Text', cancel: 'OK' })
+      .then(ok => { if (ok) receiptText(); else if (cart.length) showReceipt(r); });
+    return;
+  }
+  showReceipt(r);
 }
 async function readReceipt(file) {
   const ov = document.createElement('div'); ov.className = 'scanner ocr'; ov.id = 'ocr';
@@ -1163,10 +1218,12 @@ async function readReceipt(file) {
     await worker.terminate(); scan.ocr = null;
     if (!$('#ocr')) return;
     ov.remove();
-    showReceipt(parseReceipt(text));
+    handleReceiptText(text);
   } catch (e) {
     console.error(e);
-    if ($('#ocr')) { $('.ocr-ico', ov).textContent = '⚠️'; setTimeout(() => ov.remove(), 1600); }
+    if (!$('#ocr')) return;
+    ov.remove();
+    dialog({ text: '⚠️ Die Texterkennung konnte nicht starten.\n\nBeim ersten Mal braucht sie Internet (WLAN). Alternativ „📋 Text“ mit „Text scannen“ am iPhone.', ok: '📋 Text', cancel: 'OK' }).then(ok => ok && receiptText());
   }
 }
 /** Prüf-Ansicht: erkannte Positionen + Wagen-Einträge ohne Bon-Zeile */
@@ -1195,6 +1252,7 @@ function showReceipt({ items, total, deposit = 0 }) {
   const sum = rows.reduce((a, r) => a + (r.price || 0), 0);
   const okSum = total != null && Math.abs(sum + deposit - total) < 0.05;
   openSheet(`<div class="sheet-head"><span class="emoji">🧾</span><h2>${rows.length}</h2><div class="rc-sum ${total == null ? '' : okSum ? 'ok' : 'bad'}">${money(sum)}${total != null ? (okSum ? ' ✓' : ` / ${money(total)}`) : ''}</div></div>
+    ${total != null && !okSum ? `<p class="hint" style="margin:-8px 2px 12px">⚠️ Summe passt nicht – bitte Preise prüfen</p>` : ''}
     <form data-form="receipt-save" autocomplete="off">
       ${productDatalist()}
       <div class="stack">${rows.map((r, k) => `<div class="card rc ${r.isNew ? 'new' : ''}">
@@ -1771,13 +1829,13 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------------------------------------------------------------- Eigene Dialoge (statt confirm/prompt – funktionieren überall)
-function dialog({ text, input, multiline, value = '', ok = 'OK', cancel = 'Abbrechen' }) {
+function dialog({ text, input, multiline, value = '', ok = 'OK', cancel = 'Abbrechen', placeholder }) {
   return new Promise(resolve => {
     const bg = document.createElement('div');
     bg.className = 'sheet-bg dlg';
     bg.innerHTML = `<form class="sheet" style="max-width:440px">
       <p style="font-size:1.05rem;line-height:1.45;margin:4px 2px 16px;white-space:pre-line">${esc(text)}</p>
-      ${input ? (multiline ? `<textarea class="input" name="v" style="min-height:220px" placeholder="500 g Mehl&#10;2 Eier&#10;…&#10;1. Erster Schritt">${esc(value)}</textarea>` : `<input class="input" name="v" value="${esc(value)}" style="margin-bottom:4px">`) : ''}
+      ${input ? (multiline ? `<textarea class="input" name="v" style="min-height:220px" placeholder="${esc(placeholder || '500 g Mehl\n2 Eier\n…\n1. Erster Schritt')}">${esc(value)}</textarea>` : `<input class="input" name="v" value="${esc(value)}" style="margin-bottom:4px">`) : ''}
       <div class="sheet-actions"><button type="button" class="btn" data-x="cancel">${esc(cancel)}</button><button class="btn primary" type="submit">${esc(ok)}</button></div></form>`;
     const done = v => { bg.remove(); resolve(v); };
     const f = bg.querySelector('form');
@@ -1917,6 +1975,8 @@ const actions = {
   },
   'list-edit': el => sheetListEdit(el.dataset.id),
   receipt: () => pickReceipt(),
+  'receipt-photo': () => receiptPhoto(),
+  'receipt-text': () => receiptText(),
   'ocr-close': () => { try { scan.ocr?.terminate(); } catch (e) { } scan.ocr = null; $('#ocr')?.remove(); },
   'cart-to-pantry': () => {
     const undo = snapshot();
