@@ -1193,8 +1193,8 @@ function prepImage(file) {
 function pickReceipt() {
   openSheet(`<div class="sheet-head"><span class="emoji">🧾</span><h2>Kassenbon</h2></div>
     <div class="rc-pick">
-      <button class="state" data-action="receipt-photo"><span>📷</span><b>Foto</b></button>
-      <button class="state" data-action="receipt-text"><span>📋</span><b>Text</b><small>iPhone: „Text scannen“</small></button>
+      <button class="state" data-action="receipt-text"><span>📋</span><b>Text scannen</b><small>genauer · iPhone-Kamera</small></button>
+      <button class="state" data-action="receipt-photo"><span>📷</span><b>Foto</b><small>nur bei glatten Bons</small></button>
     </div>`);
 }
 function receiptPhoto() {
@@ -1216,15 +1216,15 @@ function handleReceiptText(text) {
   const cart = data.shopping.filter(s => s.checked);
   if (!r.items.length) {
     const readable = String(text).replace(/[^A-Za-zÄÖÜäöüß0-9]/g, '').length > 20;
-    dialog({ text: '🧾 Keine Preise erkannt.\n\n' + (readable ? 'Unter „📝“ siehst du, was gelesen wurde, und kannst es korrigieren.' : 'Tipp: Bon glatt hinlegen, hell, ohne Schatten und gerade fotografieren – oder „📋 Text“ mit „Text scannen“ am iPhone.'), ok: readable ? '📝' : '📋 Text', cancel: 'OK' })
-      .then(ok => { if (ok) editReceiptText(); else if (cart.length) showReceipt(r); });
+    dialog({ text: '🧾 Auf dem Foto wurden keine Preise erkannt.\n\nGenauer geht es mit „📋 Text scannen“: ins leere Feld tippen → „Text scannen“ → Kamera auf den Bon → „Einsetzen“.', ok: '📋 Text scannen', cancel: 'OK' })
+      .then(ok => { if (ok) receiptText(); else if (cart.length) showReceipt(r); });
     return;
   }
   showReceipt(r);
 }
 async function editReceiptText() {
   closeSheet();
-  const t = await dialog({ text: '📝', input: true, multiline: true, ok: '✓', value: ui.receiptRaw || '', placeholder: 'Ins Feld tippen → „Text scannen“ (iPhone) oder Text einfügen' });
+  const t = await dialog({ text: '📝', input: true, multiline: true, ok: '✓', value: ui.receiptRaw || '', placeholder: '1. Hier hineintippen\n2. „Text scannen“ wählen\n3. Kamera auf den Bon halten\n4. „Einsetzen“ → ✓' });
   if (t) handleReceiptText(t);
 }
 async function readReceipt(file) {
