@@ -11,7 +11,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 const now = () => Date.now();
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s || '').trim().toLowerCase();
-const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+const num = v => { let t = String(v ?? '').trim(); if (/\d\.\d{3},/.test(t)) t = t.replace(/\./g, ''); const n = parseFloat(t.replace(',', '.')); return isFinite(n) ? n : 0; };
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -124,12 +124,12 @@ function seedData(name = 'Zuhause') {
   return {
     version: 1, name, metaUpdatedAt: t, settings: { warnDays: 2 },
     categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: t })),
-    products, pantry, recipes, shopping: [], deleted: {},
+    products, pantry, recipes, shopping: [], purchases: [], waste: [], plan: [], deleted: {},
   };
 }
 function emptyData(name) {
   const t = now();
-  return { version: 1, name, metaUpdatedAt: t, settings: { warnDays: 2 }, categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: t })), products: [], pantry: [], recipes: [], shopping: [], deleted: {} };
+  return { version: 1, name, metaUpdatedAt: t, settings: { warnDays: 2 }, categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: t })), products: [], pantry: [], recipes: [], shopping: [], purchases: [], waste: [], plan: [], deleted: {} };
 }
 
 // ---------------------------------------------------------------- Speicher
@@ -145,7 +145,7 @@ function loadConfig() {
   return { households: [], active: null, github: { owner: '', repo: '', branch: 'main', dir: 'haushalte', token: '' }, notify: false, lastNotified: null };
 }
 function saveConfig() { localStorage.setItem(CFG_KEY, JSON.stringify(config)); }
-function loadHH(id) { try { return JSON.parse(localStorage.getItem(HH_KEY(id))); } catch (e) { return null; } }
+function loadHH(id) { try { const d = JSON.parse(localStorage.getItem(HH_KEY(id))); if (d) migrate(d); return d; } catch (e) { return null; } }
 function saveHH(id, d) { localStorage.setItem(HH_KEY(id), JSON.stringify(d)); }
 
 function ensureHousehold() {
@@ -159,6 +159,7 @@ function ensureHousehold() {
   if (!config.households.find(h => h.id === config.active)) config.active = config.households[0].id;
   data = loadHH(config.active) || seedData();
   migrate(data);
+  dedupeProducts(data);
 }
 function migrate(d) {
   for (const c of COLLECTIONS) d[c] = d[c] || [];
@@ -201,10 +202,37 @@ function mergeData(a, b) {
     out[col] = [...map.values()].filter(r => !(out.deleted[r.id] && out.deleted[r.id] >= (r.updatedAt || 0)));
   }
   if ((b.metaUpdatedAt || 0) > (a.metaUpdatedAt || 0)) { out.name = b.name; out.settings = b.settings; out.metaUpdatedAt = b.metaUpdatedAt; }
+  dedupeProducts(out);
   // alte Lösch-Markierungen (> 90 Tage) aufräumen
   const cutoff = now() - 90 * 86400000;
   for (const [k, v] of Object.entries(out.deleted)) if (v < cutoff) delete out.deleted[k];
   return out;
+}
+/** Gleichnamige Artikel (z. B. auf zwei Geräten gleichzeitig angelegt) zu einem vereinen */
+function dedupeProducts(d) {
+  const groups = {};
+  for (const p of d.products) (groups[norm(p.name)] = groups[norm(p.name)] || []).push(p);
+  for (const list of Object.values(groups)) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const keep = list[0], t = Math.max(...list.map(p => p.updatedAt || 0));
+    for (const dup of list.slice(1)) {
+      keep.aliases = [...new Set([...(keep.aliases || []), ...(dup.aliases || [])])];
+      if (!keep.barcode && dup.barcode) keep.barcode = dup.barcode;
+      if (dup.refPrice && (!keep.refPrice || (dup.refPrice.at || 0) > (keep.refPrice.at || 0))) keep.refPrice = dup.refPrice;
+      for (const c of ['pantry', 'shopping', 'purchases', 'waste']) for (const x of d[c] || []) if (x.productId === dup.id) { x.productId = keep.id; x.updatedAt = t; }
+      for (const r of d.recipes || []) for (const g of r.ingredients) if (g.productId === dup.id) { g.productId = keep.id; r.updatedAt = Math.max(r.updatedAt || 0, t); }
+      d.deleted[dup.id] = t;
+    }
+    keep.updatedAt = t;
+    d.products = d.products.filter(p => p === keep || !list.includes(p));
+    // doppelte offene Listeneinträge desselben Artikels zusammenlegen
+    const open = (d.shopping || []).filter(x => x.productId === keep.id && !x.checked).sort((a, b) => (a.id < b.id ? -1 : 1));
+    for (const x of open.slice(1)) if (compatible(x.unit, open[0].unit)) {
+      open[0].qty = Math.max(open[0].qty, fromBase(toBase(x.qty, x.unit), open[0].unit)); open[0].updatedAt = t;
+      d.deleted[x.id] = t; d.shopping = d.shopping.filter(y => y !== x);
+    }
+  }
 }
 function canonical(d) {
   const o = { name: d.name, metaUpdatedAt: d.metaUpdatedAt, settings: d.settings, deleted: Object.fromEntries(Object.entries(d.deleted || {}).sort()) };
@@ -2119,7 +2147,7 @@ const actions = {
     if (withSamples) d.pantry = [];
     saveHH(id, d);
     config.households.push({ id, name }); config.active = id; saveConfig();
-    data = d; closeSheet(); render(); Sync.schedule(100); importRecipeFile();
+    migrate(d); data = d; closeSheet(); render(); Sync.schedule(100); importRecipeFile();
   },
   'hh-rename': async () => { const n = await askText('Neuer Name:', data.name); if (!n) return; data.name = n; data.metaUpdatedAt = now(); commit(); },
   'hh-delete': async () => {
@@ -2146,7 +2174,9 @@ const actions = {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/json,.json';
     inp.onchange = async () => {
       try {
-        const d = JSON.parse(await inp.files[0].text()); migrate(d);
+        const d = JSON.parse(await inp.files[0].text());
+        if (!d || typeof d !== 'object' || Array.isArray(d) || !Array.isArray(d.products)) throw new Error('kein Vorrat-Export');
+        migrate(d);
         const undo = snapshot();
         data = mergeData(data, d); commit(); toast('Importiert & zusammengeführt', undo);
       } catch (e) { toast('Datei konnte nicht gelesen werden'); }
@@ -2155,7 +2185,7 @@ const actions = {
   },
   seed: async () => {
     if (!(await askConfirm('Beispiel-Rezepte, -Artikel und -Vorrat hinzufügen?'))) return;
-    const undo = snapshot(); const s = seedData(data.name);
+    const undo = snapshot(); const s = seedData(data.name); migrate(s);
     for (const c of COLLECTIONS) for (const r of s[c]) if (!data[c].find(x => x.id === r.id)) data[c].push(r);
     commit(); toast('Beispieldaten geladen', undo);
   },
@@ -2292,7 +2322,7 @@ function navigate(tab) {
   if (location.hash.slice(1) === h) { ui.tab = tab; closeSheet(); render(); return; }
   if (h) location.hash = h; else history.pushState(null, '', location.pathname + location.search), onHash();
 }
-function onHash() { ui.tab = location.hash.slice(1) || 'home'; closeSheet(); render(); scrollTo(0, 0); }
+function onHash() { ui.tab = location.hash.slice(1) || 'home'; closeSheet(); if (cook.open) closeCook(); closeScanner(); render(); scrollTo(0, 0); }
 window.addEventListener('hashchange', onHash);
 window.addEventListener('popstate', onHash);
 document.addEventListener('keydown', e => {
