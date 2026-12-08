@@ -644,6 +644,7 @@ function render() {
 
   $('#hh-name').textContent = data.name;
   document.body.classList.toggle('home', ui.tab === 'home');
+  document.body.dataset.tab = ui.tab;
   const views = { ausgaben: viewMoney, home: viewKitchen, vorrat: viewPantry, liste: viewList, rezepte: viewRecipes, schrank: viewCabinet, mehr: viewMore };
   if (!views[ui.tab]) ui.tab = 'home';
   $('#view').innerHTML = views[ui.tab]();

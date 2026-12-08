@@ -1,3 +1,12 @@
+/* Schriften (lokal, SIL Open Font License) */
+@font-face { font-family: 'Caveat'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/caveat-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Caveat'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/caveat-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Karla'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/karla-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Karla'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/karla-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Karla'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/karla-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Courier Prime'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/courier-prime-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Courier Prime'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/courier-prime-latin-700-normal.woff2') format('woff2'); }
+
 :root {
   --bg: #f5f1e8;
   --card: #fffdf8;
@@ -459,3 +468,223 @@ body.home .kitchen { min-height: calc(100vh - 90px); }
 .state span { font-size: 2.4rem; }
 .state b { font-size: 1rem; }
 .state small { font-size: .74rem; color: var(--muted); text-align: center; }
+
+/* =====================================================================
+   PAPIER & BLEISTIFT – gleicher Stil wie die Küchenzeichnung
+   ===================================================================== */
+:root {
+  --bg: #f4eedf; --card: #fbf8ef; --card-2: #ebe3cf; --ink: #2a2925; --muted: #7b7566; --line: #d9cfb8;
+  --rule: #c9d6e3; --margin-red: #e2a59c;
+  --green: #3f6e47; --green-ink: #fbf8ef; --green-soft: #e3e8d3;
+  --red: #c4402f; --red-soft: #f6dfd6; --orange: #c87a1e; --orange-soft: #f4e5c8;
+  --pencil: #3a3833;
+  --font: "Karla", system-ui, sans-serif; --display: "Caveat", "Comic Sans MS", cursive; --hand: "Caveat", cursive; --mono: "Courier Prime", ui-monospace, monospace;
+  --shadow: 2px 3px 0 rgba(60, 50, 30, .10);
+  --wobble: 255px 14px 225px 16px / 16px 225px 14px 255px;
+  --wobble2: 14px 255px 16px 225px / 225px 16px 255px 14px;
+  --noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .35 0 0 0 0 .28 0 0 0 0 .15 0 0 0 .09 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+@media (prefers-color-scheme: dark) {
+  /* nachts: Kreidetafel */
+  :root {
+    --bg: #263029; --card: #2c3830; --card-2: #34413a; --ink: #ece7d8; --muted: #a3ab9f; --line: #4a5a50;
+    --rule: #3f5048; --margin-red: #9b5a52; --pencil: #e4dfcf;
+    --green: #9fd1a2; --green-ink: #1f2822; --green-soft: #344a3a; --red: #f29a8a; --red-soft: #4a3330; --orange: #f0c07a; --orange-soft: #4a4030;
+    --shadow: 2px 3px 0 rgba(0, 0, 0, .25);
+    --noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+}
+html, body { background-color: var(--bg); background-image: var(--noise); }
+body { font-size: 16.5px; }
+h1 { font-family: var(--hand); font-size: 3rem; font-weight: 700; letter-spacing: 0; line-height: .95; }
+h2 { font-family: var(--hand); font-size: 1.9rem; font-weight: 700; letter-spacing: 0; }
+.view-head { margin: 4px 0 18px; align-items: center; }
+.view-head h1 { position: relative; display: inline-block; }
+.view-head h1::after { content: ""; position: absolute; left: -2px; right: -6px; bottom: -6px; height: 9px;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 10' preserveAspectRatio='none'><path d='M2 6 C 40 2, 70 9, 110 5 S 170 3, 198 6' fill='none' stroke='%23c4402f' stroke-width='2.4' stroke-linecap='round'/></svg>") no-repeat center / 100% 100%; opacity: .85; }
+.view-head p { font-size: .9rem; }
+
+/* Topbar */
+.topbar { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.back, .hh-switch, .sync-btn { background: transparent; box-shadow: none; border: 1.6px solid var(--ink); border-radius: var(--wobble); }
+.back { font-family: var(--hand); font-size: 1.35rem; padding: 2px 14px 4px; }
+.hh-switch { font-family: var(--hand); font-size: 1.35rem; padding: 2px 14px 4px; border-color: transparent; }
+.hh-dot { display: none; }
+.sync-btn { border-style: dashed; border-color: var(--line); font-size: .78rem; }
+body:not(.home) .topbar { background: color-mix(in srgb, var(--bg) 92%, transparent); }
+
+/* Abschnittstitel: Handschrift statt Versalien */
+.section-title { text-transform: none; letter-spacing: 0; font-family: var(--hand); font-size: 1.55rem; font-weight: 700; color: var(--ink); margin: 26px 2px 6px; }
+.section-title .btn.ghost { font-family: var(--font); }
+.cat-head { font-family: var(--hand); font-size: 1.4rem; color: var(--muted); margin: 16px 0 2px; font-weight: 700; }
+
+/* Karten → Papier mit harter Kante */
+.card { background: var(--card); box-shadow: var(--shadow); border-radius: 3px; border: 1px solid var(--line); }
+.stack > * + * { margin-top: 0; }
+.empty { font-family: var(--hand); font-size: 1.45rem; line-height: 1.25; }
+.empty .big { filter: grayscale(.7); }
+
+/* Emoji-Kacheln weg, Emoji nur noch klein & entsättigt */
+.emoji { background: transparent; width: 32px; height: 32px; font-size: 1.25rem; filter: saturate(.55); }
+
+/* Knöpfe: Filzstift-Rahmen */
+.btn { background: transparent; border: 1.8px solid var(--ink); border-radius: var(--wobble); font-weight: 700; padding: 11px 18px; }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.danger { background: transparent; color: var(--red); border-color: var(--red); }
+.btn.ghost { border: 0; color: var(--ink); text-decoration: underline; text-decoration-style: wavy; text-decoration-color: var(--red); text-underline-offset: 4px; }
+.btn.small { padding: 7px 12px; }
+.btn:nth-child(2n) { border-radius: var(--wobble2); }
+.icon-round { background: transparent; box-shadow: none; border: 1.6px solid var(--ink); border-radius: 50% 46% 52% 48% / 48% 52% 46% 50%; }
+.icon-round.primary { background: var(--ink); color: var(--bg); }
+.fab { background: var(--ink); color: var(--bg); box-shadow: 3px 4px 0 rgba(60,50,30,.25); border-radius: 50% 46% 52% 48% / 48% 52% 46% 50%; font-family: var(--hand); font-size: 2.6rem; }
+.mini { background: transparent; border: 1.5px solid var(--ink); border-radius: var(--wobble); }
+.scan-btn { color: var(--ink); }
+
+/* Eingaben: auf einer Linie schreiben */
+.input, select.input, textarea.input { background: transparent; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; padding: 10px 4px; }
+.input:focus { border-color: var(--red); }
+textarea.input { border: 1.5px dashed var(--line); border-radius: 3px; background: var(--card); padding: 10px; }
+label.field > span { font-family: var(--hand); font-size: 1.25rem; font-weight: 700; color: var(--ink); margin-bottom: 0; }
+.search::before { left: 4px; }
+.search .input { padding-left: 30px; }
+.num, .rc-q, .rc-u, .rc-p, .price-in label { background: transparent; border: 0; border-bottom: 1.6px solid var(--ink); border-radius: 0; }
+.seg { background: transparent; border: 1.5px solid var(--ink); border-radius: var(--wobble); padding: 2px; }
+.seg button { border-radius: var(--wobble2); }
+.seg button.on { background: var(--ink); color: var(--bg); box-shadow: none; }
+.chip { background: transparent; border: 1.5px solid var(--line); border-radius: var(--wobble); }
+.chip.on { border-color: var(--ink); background: var(--green-soft); }
+.tag { background: transparent; border: 1.2px solid currentColor; border-radius: var(--wobble); font-family: var(--hand); font-size: .95rem; font-weight: 700; padding: 0 6px; }
+.tag.opened { color: var(--orange); background: transparent; }
+.tag.rec { color: var(--green); background: transparent; }
+.switch span { background: transparent; border: 1.6px solid var(--ink); }
+.switch span::after { background: var(--ink); box-shadow: none; top: 2px; left: 2px; }
+.switch input:checked + span { background: var(--green-soft); }
+.switch input:checked + span::after { background: var(--green); }
+
+/* ---------- Einkaufszettel: liniert mit rotem Rand ---------- */
+[data-tab=liste] .stack { border-left: 1.5px solid var(--margin-red); margin-left: 6px; }
+.li { background: transparent; box-shadow: none; border-radius: 0; border-bottom: 1px solid var(--rule); padding: 9px 4px 9px 12px; gap: 12px; }
+.li-name { font-family: var(--hand); font-size: 1.55rem; font-weight: 700; line-height: 1.05; }
+.li-meta { font-size: .78rem; }
+.li-qty { font-family: var(--mono); font-size: .9rem; color: var(--ink); font-weight: 400; }
+.li-qty small.est { font-family: var(--mono); }
+.check { width: 26px; height: 26px; border: 2px solid var(--ink); border-radius: 3px 6px 4px 7px / 6px 3px 7px 4px; background: transparent !important; overflow: visible; }
+.check svg { width: 30px; height: 30px; stroke: var(--red); stroke-width: 3.2; transform: translate(3px, -5px) rotate(-6deg); }
+.li.done .check { border-color: var(--ink); }
+.li.done .li-name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--red); text-decoration-thickness: 2px; }
+.quick { background: transparent; border: 0; box-shadow: none; padding: 0 0 4px; }
+#quick-input { font-family: var(--hand); font-size: 1.7rem; padding: 4px 4px 6px; }
+#quick-input::placeholder { color: var(--muted); opacity: .7; }
+.quick-row .btn.primary { padding: 6px 16px; font-size: 1.4rem; }
+.price-in input { font-family: var(--mono); font-weight: 700; }
+.cart-actions { margin-top: 16px; }
+
+/* Vorschlags-Streifen & Rezepte: Karteikarten */
+.sugg, .recipe { border-top: 3px solid var(--margin-red); background-image: repeating-linear-gradient(transparent 0 27px, var(--rule) 27px 28px); background-position: 0 34px; }
+.sugg { flex-basis: 230px; }
+.recipe { margin-top: 12px !important; }
+.stack > .recipe:nth-child(3n+1) { transform: rotate(-.5deg); }
+.stack > .recipe:nth-child(3n+2) { transform: rotate(.4deg); }
+.recipe-name { font-family: var(--hand); font-size: 1.65rem; line-height: 1; }
+.recipe .emoji { width: 40px; height: 40px; font-size: 1.6rem; }
+.okb { background: transparent; color: var(--green); border: 0; font-family: var(--hand); font-size: 1.3rem; right: -10px; bottom: -6px; }
+.mchip { background: transparent; border: 1.2px solid var(--green); border-radius: var(--wobble); font-weight: 500; }
+.mchip.warm { border-color: var(--orange); background: transparent; }
+.mchip.hot { border-color: var(--red); background: transparent; }
+
+/* ---------- Vorrat: Zeilen mit eingekringelten Tagen ---------- */
+.item { background: transparent; box-shadow: none; border-radius: 0; border-bottom: 1.5px dashed var(--line); padding: 12px 4px; }
+.item-name { font-family: var(--hand); font-size: 1.55rem; line-height: 1.05; }
+.item-meta { font-size: .78rem; }
+.fresh { height: 3px; background: transparent; border-bottom: 1px dotted var(--line); border-radius: 0; margin-top: 6px; }
+.fresh > span { border-radius: 2px; background: var(--ink); opacity: .55; }
+.lvl-warn .fresh > span { background: var(--orange); opacity: 1; }
+.lvl-danger .fresh > span, .lvl-expired .fresh > span { background: var(--red); opacity: 1; }
+.lvl-expired { box-shadow: none; }
+.days { position: relative; min-width: 62px; }
+.days b { font-family: var(--hand); font-size: 2rem; font-weight: 700; }
+.days small { font-size: .7rem; }
+.lvl-danger .days::before, .lvl-expired .days::before { content: ""; position: absolute; inset: -6px -2px -4px; border: 2px solid var(--red); border-radius: 52% 44% 56% 40% / 48% 58% 42% 52%; transform: rotate(-8deg); }
+.alert { background: transparent; border: 2px solid var(--red); border-radius: var(--wobble); padding: 14px 16px; }
+.alert h2 { font-size: 1.6rem; color: var(--red); }
+.alert .chips .chip { background: transparent; border-color: var(--red); }
+.stock .qty { font-family: var(--hand); font-size: 1.8rem; }
+
+/* Wochenplan als Kalenderblatt */
+.week { border-radius: 2px; }
+.wday { border-radius: 0; border-right: 1px dashed var(--line); }
+.wday small { font-family: var(--hand); font-size: 1.05rem; color: var(--ink); }
+.wday.today small { color: var(--red); }
+.wday.has { background: transparent; }
+.wday.has .wemo { position: relative; }
+.wday.has .wemo::after { content: ""; position: absolute; inset: -4px -6px; border: 1.6px solid var(--green); border-radius: 50% 44% 52% 46% / 46% 52% 44% 50%; }
+.wemo i { color: var(--muted); font-family: var(--hand); font-size: 1.5rem; }
+.pick-r, .plan-row { box-shadow: var(--shadow); border-radius: 3px; border: 1px solid var(--line); background: var(--card); }
+.pick-r small { font-family: var(--hand); font-size: 1.15rem; }
+
+/* Rezept-Detail & Kochmodus */
+.ing { border-bottom: 1px solid var(--rule); }
+.ing-name { font-weight: 700; }
+.ing-buy, .ing-status { font-family: var(--mono); font-size: .82rem; }
+.stepper { background: transparent; border: 1.6px solid var(--ink); border-radius: var(--wobble); }
+.stepper button { background: transparent; box-shadow: none; font-family: var(--hand); font-size: 1.6rem; }
+.stepper output { font-family: var(--hand); font-size: 1.7rem; }
+.prep li::before { background: transparent; border: 1.6px solid var(--ink); color: var(--ink); font-family: var(--hand); font-size: 1.05rem; border-radius: 50% 44% 52% 46%; }
+.prep li { border-bottom: 1px solid var(--rule); }
+.amt { color: var(--red); font-family: var(--mono); font-weight: 700; }
+.cook { background-color: var(--bg); background-image: var(--noise); }
+.cook-title { font-family: var(--hand); font-size: 1.7rem; }
+.cook-x { background: transparent; box-shadow: none; border: 1.6px solid var(--ink); border-radius: 50% 46% 52% 48%; }
+.cook-kicker { font-family: var(--hand); text-transform: none; letter-spacing: 0; font-size: 1.5rem; color: var(--red); }
+.cook-step { font-family: var(--font); font-weight: 500; }
+.cook-prog span { height: 3px; background: var(--line); }
+.cook-prog span.now, .cook-prog span.past { background: var(--ink); }
+.sing { background: transparent; box-shadow: none; border: 1.5px solid var(--ink); border-radius: var(--wobble); }
+.step-ings small { font-family: var(--hand); text-transform: none; letter-spacing: 0; font-size: 1.3rem; color: var(--muted); }
+.ctimer { background: var(--card); border: 1.6px solid var(--ink); box-shadow: none; border-radius: var(--wobble); }
+.ctimer b { font-family: var(--mono); }
+.timer-pill { font-family: var(--mono); border-radius: var(--wobble); }
+
+/* Einstellungen & Ausgaben */
+.set-row { border-bottom: 1px dashed var(--line); }
+.stat small { font-family: var(--hand); font-size: 1.2rem; color: var(--muted); font-weight: 700; }
+.stat b { font-family: var(--mono); font-size: clamp(1.3rem, 5vw, 1.7rem); }
+.bar { background: transparent; border-bottom: 1px dotted var(--line); border-radius: 0; height: 9px; }
+.bar i { background: repeating-linear-gradient(-45deg, var(--green) 0 3px, transparent 3px 5px); border-radius: 0; }
+.bar-row b, .money-grid b { font-variant-numeric: tabular-nums; }
+.hbar { background: transparent; border-bottom: 1.5px solid var(--ink); border-radius: 0; }
+.hbar .s { background: repeating-linear-gradient(-45deg, var(--green) 0 3px, transparent 3px 5px); }
+.hbar .w { background: var(--red); }
+.hcol.on { background: transparent; outline: 1.5px dashed var(--ink); }
+.month-nav b { font-family: var(--hand); font-size: 1.7rem; }
+
+/* ---------- Zettel (Sheets) mit Klebestreifen ---------- */
+.sheet-bg { background: rgba(30, 28, 22, .38); }
+.sheet { background-color: var(--bg); background-image: var(--noise); border-radius: 4px 4px 0 0; box-shadow: 0 -4px 0 rgba(0,0,0,.04); }
+.sheet::before { width: 96px; height: 24px; border-radius: 1px; background: rgba(226, 208, 140, .75); transform: rotate(-2.5deg); margin: -2px auto 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+@media (min-width: 700px) { .sheet { border-radius: 4px; } .sheet::before { display: block; } }
+.sheet-head h2 { font-size: 2.1rem; }
+.state { background: var(--card); border: 1.6px solid var(--ink); box-shadow: var(--shadow); border-radius: var(--wobble); }
+.state b { font-family: var(--hand); font-size: 1.4rem; }
+.rc { border-radius: 3px; }
+.rc.new { box-shadow: var(--shadow); border-left: 3px solid var(--orange); }
+.rc-name { font-family: var(--hand); font-size: 1.45rem; }
+.rc-p input, .rc-q { font-family: var(--mono); }
+.rc-sum { font-family: var(--mono); }
+.rc-cat { background: transparent; }
+
+/* ---------- Hinweis als Post-it ---------- */
+.toast { background: #f3dc6e; color: #2a2925; border-radius: 2px; transform: translate(-50%, 20px) rotate(-1.5deg); box-shadow: 3px 5px 0 rgba(40, 30, 0, .18); font-family: var(--hand); font-size: 1.35rem; font-weight: 700; padding: 10px 14px 10px 18px; }
+.toast.show { transform: translate(-50%, 0) rotate(-1.5deg); }
+.toast button, .toast .tx { color: #2a2925; background: transparent; border: 1.5px solid #2a2925; border-radius: var(--wobble); font-family: var(--font); font-size: .9rem; padding: 4px 10px; }
+.toast .tu { border: 0; font-size: 1.4rem; }
+
+/* Dialoge */
+.dlg .sheet p { font-family: var(--hand); font-size: 1.45rem !important; line-height: 1.2 !important; }
+.lvl-danger .days::before, .lvl-expired .days::before { content: none; }
+.days b { position: relative; display: inline-block; min-width: 1.2em; text-align: center; }
+.lvl-danger .days b::before, .lvl-expired .days b::before { content: ""; position: absolute; inset: -4px -11px -2px -11px; border: 2px solid var(--red); border-radius: 52% 44% 56% 40% / 48% 58% 42% 52%; transform: rotate(-8deg); }
+.ing input[type=checkbox], .rc input[type=checkbox], .cook-ings input { accent-color: var(--ink); }
+.days { display: flex; flex-direction: column; align-items: center; min-width: 58px; }
+.days small { display: block; margin-top: 2px; }
+.lvl-danger .days b::before, .lvl-expired .days b::before { inset: -2px -12px -4px -12px; }
