@@ -144,20 +144,27 @@ function loadConfig() {
   try { const c = JSON.parse(localStorage.getItem(CFG_KEY)); if (c && c.households) return c; } catch (e) { }
   return { households: [], active: null, github: { owner: '', repo: '', branch: 'main', dir: 'haushalte', token: '' }, notify: false, lastNotified: null };
 }
-function saveConfig() { localStorage.setItem(CFG_KEY, JSON.stringify(config)); }
+let storageWarned = false;
+function storageFail(e) {
+  console.warn(e);
+  if (storageWarned) return; storageWarned = true;
+  setTimeout(() => toast('⚠️ Speicher voll oder gesperrt – Änderungen gehen beim Schließen verloren'), 300);
+}
+function saveConfig() { try { localStorage.setItem(CFG_KEY, JSON.stringify(config)); } catch (e) { storageFail(e); } }
 function loadHH(id) { try { const d = JSON.parse(localStorage.getItem(HH_KEY(id))); if (d) migrate(d); return d; } catch (e) { return null; } }
-function saveHH(id, d) { localStorage.setItem(HH_KEY(id), JSON.stringify(d)); }
+function saveHH(id, d) { try { localStorage.setItem(HH_KEY(id), JSON.stringify(d)); } catch (e) { storageFail(e); } }
 
 function ensureHousehold() {
   if (!config.households.length) {
     const id = 'zuhause-' + Math.random().toString(36).slice(2, 7);
     config.households.push({ id, name: 'Zuhause' });
     config.active = id;
-    saveHH(id, seedData('Zuhause'));
+    ui.firstData = seedData('Zuhause');
+    saveHH(id, ui.firstData);
     saveConfig();
   }
   if (!config.households.find(h => h.id === config.active)) config.active = config.households[0].id;
-  data = loadHH(config.active) || seedData();
+  data = loadHH(config.active) || ui.firstData || seedData();
   migrate(data);
   dedupeProducts(data);
 }
@@ -166,12 +173,48 @@ function migrate(d) {
   d.deleted = d.deleted || {};
   d.settings = d.settings || { warnDays: 2 };
   if (!d.categories.length) d.categories = DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: now() }));
+  sanitizeData(d);
+  // Emoji-Felder dürfen nur ein paar Zeichen und kein HTML enthalten
+  const cleanEmoji = e => String(e ?? '').replace(/[<>&"'`]/g, '').slice(0, 8);
+  for (const c of d.categories) c.emoji = cleanEmoji(c.emoji) || '📦';
+  for (const r of d.recipes) r.emoji = cleanEmoji(r.emoji) || '🍽';
   // ältere Beispieldaten um Haushaltssachen ergänzen
   if (!d.hhSeeded && d.products.some(p => p.id === 'p-bohnen') && !d.products.some(p => p.categoryId === 'cat-haushalt')) {
     for (const [id, name, unit] of HH_PRODUCTS) d.products.push({ id, name, categoryId: 'cat-haushalt', unit, updatedAt: now() });
     d.pantry.push({ id: uid(), productId: 'p-klopapier', qty: 1, unit: 'Pkg', addedAt: today(), expiresAt: addDays(today(), 3650), opened: false, updatedAt: now() });
   }
   d.hhSeeded = true;
+}
+
+/** Daten aus Speicher/Sync/Import auf sichere Formate bringen (IDs, Einheiten, Zahlen, Daten) */
+function sanitizeData(d) {
+  const safeId = x => { const v = String(x ?? '').replace(/[^\w.-]/g, '_'); return v || uid(); };
+  const optId = x => (x == null ? x : safeId(x));
+  const unit = u => (UNITS.includes(u) ? u : 'Stk');
+  const n = v => (v == null || v === '' ? v : (typeof v === 'number' && isFinite(v) ? v : num(v)));
+  const date = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : today());
+  for (const c of COLLECTIONS) {
+    if (!Array.isArray(d[c])) d[c] = [];
+    d[c] = d[c].filter(r => r && typeof r === 'object');
+    for (const r of d[c]) {
+      r.id = safeId(r.id);
+      for (const k of ['productId', 'categoryId', 'recipeId', 'purchaseId', 'pantryItemId']) if (k in r) r[k] = optId(r[k]);
+      if ('unit' in r) r.unit = unit(r.unit);
+      for (const k of ['qty', 'price', 'value', 'factor', 'servings', 'shelfDays', 'openedDays', 'minQty', 'order']) if (k in r) r[k] = n(r[k]);
+      if ('name' in r) r.name = String(r.name ?? '');
+    }
+  }
+  for (const r of d.pantry) { r.addedAt = date(r.addedAt); r.expiresAt = date(r.expiresAt); if (r.openedAt) r.openedAt = date(r.openedAt); if (r.sealedExpiresAt) r.sealedExpiresAt = date(r.sealedExpiresAt); }
+  for (const x of [...d.purchases, ...d.waste, ...d.plan]) x.date = date(x.date);
+  for (const s of d.shopping) if (Array.isArray(s.recipeIds)) s.recipeIds = s.recipeIds.map(safeId); else delete s.recipeIds;
+  for (const r of d.recipes) {
+    r.ingredients = (Array.isArray(r.ingredients) ? r.ingredients : []).filter(g => g && typeof g === 'object').map(g => ({ ...g, productId: safeId(g.productId), unit: unit(g.unit), qty: n(g.qty) || 0 }));
+    r.notes = String(r.notes ?? '');
+    r.links = (Array.isArray(r.links) ? r.links : []).filter(l => l && /^https?:\/\//i.test(String(l.url))).map(l => ({ title: String(l.title ?? ''), url: String(l.url) }));
+  }
+  for (const p of d.products) if (p.refPrice) { const r = p.refPrice; if (!(n(r.price) > 0)) delete p.refPrice; else Object.assign(r, { price: n(r.price), qty: n(r.qty) || 1, unit: unit(r.unit) }); }
+  if (d.redirects) d.redirects = Object.fromEntries(Object.entries(d.redirects).map(([k, v]) => [safeId(k), safeId(v)]));
+  d.name = String(d.name ?? 'Haushalt');
 }
 
 /** Nach jeder Änderung aufrufen: speichert, rendert, stößt Sync an */
@@ -191,18 +234,38 @@ function removeRec(col, id) {
 }
 
 // ---------------------------------------------------------------- Zusammenführen (Sync-Konflikte)
+/** JSON mit sortierten Schlüsseln – gleiche Daten ergeben auf jedem Gerät denselben Text */
+function stable(x) {
+  if (Array.isArray(x)) return '[' + x.map(stable).join(',') + ']';
+  if (x && typeof x === 'object') return '{' + Object.keys(x).filter(k => x[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stable(x[k])).join(',') + '}';
+  return JSON.stringify(x ?? null);
+}
+/** Neuere Version gewinnt; bei exakt gleicher Zeit entscheidet der Inhalt (damit alle Geräte gleich wählen) */
+const newer = (r, ex) => { const a = r.updatedAt || 0, b = ex.updatedAt || 0; if (a !== b) return a > b; if (r === ex || JSON.stringify(r) === JSON.stringify(ex)) return false; return stable(r) > stable(ex); };
+const REF_COLS = ['pantry', 'shopping', 'purchases', 'waste'];
+function resolveId(d, id) { let n = 0; while (d.redirects && d.redirects[id] && n++ < 20) id = d.redirects[id]; return id; }
+function applyRedirects(d) {
+  if (!d.redirects || !Object.keys(d.redirects).length) return;
+  for (const c of REF_COLS) for (const x of d[c] || []) x.productId = resolveId(d, x.productId);
+  for (const r of d.recipes || []) for (const g of r.ingredients || []) g.productId = resolveId(d, g.productId);
+}
 function mergeData(a, b) {
   const out = { ...a };
   out.deleted = { ...(a.deleted || {}) };
   for (const [k, v] of Object.entries(b.deleted || {})) out.deleted[k] = Math.max(out.deleted[k] || 0, v);
+  out.redirects = { ...(a.redirects || {}) };
+  for (const [k, v] of Object.entries(b.redirects || {})) out.redirects[k] = out.redirects[k] && out.redirects[k] < v ? out.redirects[k] : v;
   for (const col of COLLECTIONS) {
     const map = new Map();
-    for (const r of a[col] || []) map.set(r.id, r);
-    for (const r of b[col] || []) { const ex = map.get(r.id); if (!ex || (r.updatedAt || 0) > (ex.updatedAt || 0)) map.set(r.id, r); }
-    out[col] = [...map.values()].filter(r => !(out.deleted[r.id] && out.deleted[r.id] >= (r.updatedAt || 0)));
+    for (const r of a[col] || []) { const ex = map.get(r.id); if (!ex || newer(r, ex)) map.set(r.id, r); }
+    for (const r of b[col] || []) { const ex = map.get(r.id); if (!ex || newer(r, ex)) map.set(r.id, r); }
+    out[col] = JSON.parse(JSON.stringify([...map.values()].filter(r => !(out.deleted[r.id] && out.deleted[r.id] >= (r.updatedAt || 0)))));
   }
-  if ((b.metaUpdatedAt || 0) > (a.metaUpdatedAt || 0)) { out.name = b.name; out.settings = b.settings; out.metaUpdatedAt = b.metaUpdatedAt; }
+  const am = a.metaUpdatedAt || 0, bm = b.metaUpdatedAt || 0;
+  if (bm > am || (bm === am && stable([b.name, b.settings]) > stable([a.name, a.settings]))) { out.name = b.name; out.settings = b.settings; out.metaUpdatedAt = b.metaUpdatedAt; }
+  applyRedirects(out);
   dedupeProducts(out);
+  collapseAutoEntries(out);
   // alte Lösch-Markierungen (> 90 Tage) aufräumen
   const cutoff = now() - 90 * 86400000;
   for (const [k, v] of Object.entries(out.deleted)) if (v < cutoff) delete out.deleted[k];
@@ -210,34 +273,47 @@ function mergeData(a, b) {
 }
 /** Gleichnamige Artikel (z. B. auf zwei Geräten gleichzeitig angelegt) zu einem vereinen */
 function dedupeProducts(d) {
+  d.redirects = d.redirects || {};
   const groups = {};
   for (const p of d.products) (groups[norm(p.name)] = groups[norm(p.name)] || []).push(p);
+  let changed = false; const mergedKeeps = [];
   for (const list of Object.values(groups)) {
     if (list.length < 2) continue;
+    changed = true;
     list.sort((a, b) => (a.id < b.id ? -1 : 1));
     const keep = list[0], t = Math.max(...list.map(p => p.updatedAt || 0));
     for (const dup of list.slice(1)) {
-      keep.aliases = [...new Set([...(keep.aliases || []), ...(dup.aliases || [])])];
+      keep.aliases = [...new Set([...(keep.aliases || []), ...(dup.aliases || [])])].sort();
       if (!keep.barcode && dup.barcode) keep.barcode = dup.barcode;
       if (dup.refPrice && (!keep.refPrice || (dup.refPrice.at || 0) > (keep.refPrice.at || 0))) keep.refPrice = dup.refPrice;
-      for (const c of ['pantry', 'shopping', 'purchases', 'waste']) for (const x of d[c] || []) if (x.productId === dup.id) { x.productId = keep.id; x.updatedAt = t; }
-      for (const r of d.recipes || []) for (const g of r.ingredients) if (g.productId === dup.id) { g.productId = keep.id; r.updatedAt = Math.max(r.updatedAt || 0, t); }
-      d.deleted[dup.id] = t;
+      d.redirects[dup.id] = keep.id;
+      d.deleted[dup.id] = Math.max(d.deleted[dup.id] || 0, t);
     }
     keep.updatedAt = t;
     d.products = d.products.filter(p => p === keep || !list.includes(p));
-    // doppelte offene Listeneinträge desselben Artikels zusammenlegen
-    const open = (d.shopping || []).filter(x => x.productId === keep.id && !x.checked).sort((a, b) => (a.id < b.id ? -1 : 1));
-    for (const x of open.slice(1)) if (compatible(x.unit, open[0].unit)) {
-      open[0].qty = Math.max(open[0].qty, fromBase(toBase(x.qty, x.unit), open[0].unit)); open[0].updatedAt = t;
-      d.deleted[x.id] = t; d.shopping = d.shopping.filter(y => y !== x);
-    }
+    mergedKeeps.push(keep.id);
+  }
+  if (!changed) return;
+  applyRedirects(d);
+  // offene Listeneinträge der vereinten Artikel nur einmal behalten
+  for (const kid of mergedKeeps) {
+    const open = d.shopping.filter(x => x.productId === kid && !x.checked).sort((a, b) => (a.id < b.id ? -1 : 1));
+    for (const x of open.slice(1)) if (compatible(x.unit, open[0].unit)) { d.shopping = d.shopping.filter(y => y !== x); d.deleted[x.id] = Math.max(d.deleted[x.id] || 0, x.updatedAt || 0); }
+  }
+}
+/** Automatisch nachgekaufte Einträge, die mehrere Geräte gleichzeitig angelegt haben, nur einmal behalten */
+function collapseAutoEntries(d) {
+  const seen = {};
+  for (const x of [...d.shopping].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (!x.auto || x.checked) continue;
+    if (seen[x.productId]) { d.shopping = d.shopping.filter(y => y !== x); d.deleted[x.id] = Math.max(d.deleted[x.id] || 0, x.updatedAt || 0); }
+    else seen[x.productId] = x;
   }
 }
 function canonical(d) {
-  const o = { name: d.name, metaUpdatedAt: d.metaUpdatedAt, settings: d.settings, deleted: Object.fromEntries(Object.entries(d.deleted || {}).sort()) };
+  const o = { name: d.name, metaUpdatedAt: d.metaUpdatedAt, settings: d.settings, deleted: d.deleted || {}, redirects: d.redirects || {} };
   for (const c of COLLECTIONS) o[c] = [...(d[c] || [])].sort((x, y) => (x.id < y.id ? -1 : 1));
-  return JSON.stringify(o);
+  return stable(o);
 }
 
 // ---------------------------------------------------------------- GitHub-Sync
@@ -330,6 +406,7 @@ const Sync = {
     for (const f of Array.isArray(list) ? list : []) {
       if (!f.name.endsWith('.json')) continue;
       const id = f.name.slice(0, -5);
+      if (!/^[\w.-]+$/.test(id)) continue;
       if (config.households.find(h => h.id === id)) continue;
       const r = await this.pull(id);
       if (!r) continue;
@@ -368,7 +445,19 @@ async function errText(res) {
 
 // ---------------------------------------------------------------- Domänen-Logik
 const cat = id => data.categories.find(c => c.id === id) || data.categories.find(c => c.id === 'cat-sonst') || { name: 'Sonstiges', emoji: '📦', shelfDays: 30, openedDays: 5 };
-const prod = id => data.products.find(p => p.id === id);
+// Schnelle Verzeichnisse: werden neu gebaut, sobald Einträge dazukommen oder wegfallen
+const _ix = {};
+function byKey(name, arr, key) {
+  const c = _ix[name];
+  if (c && c.arr === arr && c.len === arr.length) return c.map;
+  const map = new Map();
+  for (const x of arr) { const k = x[key]; const l = map.get(k); if (l) l.push(x); else map.set(k, [x]); }
+  _ix[name] = { arr, len: arr.length, map };
+  return map;
+}
+const pantryOf = pid => byKey('pantry', data.pantry, 'productId').get(pid) || [];
+const purchasesOf = pid => byKey('purchases', data.purchases, 'productId').get(pid) || [];
+const prod = id => { const l = byKey('products', data.products, 'id').get(id); if (l) return l[0]; return data.redirects && data.redirects[id] ? byKey('products', data.products, 'id').get(resolveId(data, id))?.[0] : undefined; };
 const prodByName = name => data.products.find(p => norm(p.name) === norm(name));
 const shelfDays = p => p.shelfDays ?? cat(p.categoryId).shelfDays ?? 7;
 const openedDays = p => p.openedDays ?? cat(p.categoryId).openedDays ?? 5;
@@ -446,7 +535,7 @@ function addLeftover(r, portions = 1) {
 function canCook(r, factor = 1) {
   return r.ingredients.length > 0 && r.ingredients.every(g => {
     if (g.optional) return true;
-    if (!g.qty) return data.pantry.some(i => i.productId === g.productId);
+    if (!g.qty) return pantryOf(g.productId).length > 0;
     return haveQty(g.productId, g.unit).qty + 1e-9 >= g.qty * factor;
   });
 }
@@ -457,16 +546,16 @@ function canCook(r, factor = 1) {
 function isStaple(p) {
   if (p.leftover) return false;
   if (p.minQty > 0 || p.categoryId === 'cat-haushalt') return true;
-  return data.purchases.filter(x => x.productId === p.id).length >= 2;
+  return purchasesOf(p.id).length >= 2;
 }
 function restockPass() {
   for (const p of data.products) {
-    const any = data.pantry.some(i => i.productId === p.id);
-    if (any) { p.everStocked = true; p.restockMuted = false; }
+    const any = pantryOf(p.id).length > 0;
+    if (any && (!p.everStocked || p.restockMuted)) { p.everStocked = true; p.restockMuted = false; p.updatedAt = now(); }
     if (!p.everStocked || p.restockMuted || !isStaple(p)) continue;
     const low = p.minQty > 0 ? haveQty(p.id, p.unit).qty < p.minQty : !any;
     if (!low || data.shopping.some(s => s.productId === p.id)) continue;
-    const last = data.purchases.filter(x => x.productId === p.id).sort((a, b) => b.date.localeCompare(a.date))[0];
+    const last = [...purchasesOf(p.id)].sort((a, b) => b.date.localeCompare(a.date))[0];
     const s = addToShopping(p.id, last ? last.qty : Math.max(1, p.minQty || 1), last ? last.unit : p.unit);
     s.auto = true;
   }
@@ -496,14 +585,14 @@ function shopCats() {
 /** Wie viel von einem Produkt ist daheim (in Einheit `unit`)? */
 function haveQty(productId, unit) {
   let qty = 0, other = [];
-  for (const i of data.pantry.filter(i => i.productId === productId)) {
+  for (const i of pantryOf(productId)) {
     if (compatible(i.unit, unit)) qty += fromBase(toBase(i.qty, i.unit), unit);
     else other.push(fmtQty(i.qty, i.unit));
   }
   return { qty: round(qty, 3), other };
 }
 function mostUrgent(productId) {
-  const items = data.pantry.filter(i => i.productId === productId);
+  const items = pantryOf(productId);
   if (!items.length) return null;
   return items.reduce((a, b) => (a.expiresAt < b.expiresAt ? a : b));
 }
@@ -537,7 +626,7 @@ function recipeNeeds(r, factor) {
     const have = haveQty(ing.productId, ing.unit);
     if (!ing.qty) {
       // „nach Bedarf“: keine Menge – reicht, wenn irgendwas davon daheim oder auf der Liste ist
-      const any = data.pantry.some(i => i.productId === ing.productId);
+      const any = pantryOf(ing.productId).length > 0;
       const listed = data.shopping.some(s => !s.checked && s.productId === ing.productId);
       const buyUnit = COUNT_UNITS.includes(ing.unit) ? ing.unit : 'Pkg';
       return { ing, p, need: 0, have, any, onList: listed ? 1 : 0, buy: any || listed ? 0 : 1, buyUnit, free: true };
@@ -553,8 +642,13 @@ function recipeNeeds(r, factor) {
 // ---------------------------------------------------------------- Preise
 const money = v => v == null || !isFinite(v) ? '' : v.toLocaleString('de-AT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (data.settings?.currency || '€');
 /** Durchschnittspreis pro Basiseinheit (g, ml, Stk …) aus den letzten Einkäufen */
+let _memo = null; // nur während eines Bildaufbaus gültig
 function unitPrice(productId) {
-  const ps = data.purchases.filter(x => x.productId === productId && x.price > 0 && x.qty > 0).sort((a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt);
+  if (_memo) { const k = 'up:' + productId; if (_memo.has(k)) return _memo.get(k); const v = unitPriceRaw(productId); _memo.set(k, v); return v; }
+  return unitPriceRaw(productId);
+}
+function unitPriceRaw(productId) {
+  const ps = purchasesOf(productId).filter(x => x.price > 0 && x.qty > 0).sort((a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt);
   const ref = prod(productId)?.refPrice;
   // selbst eingetragener Preis zählt, wenn er neuer ist als der letzte Einkauf
   if (ref && ref.price > 0 && ref.qty > 0 && (!ps.length || (ref.at || 0) >= (ps[0].updatedAt || 0)))
@@ -630,7 +724,7 @@ function consumeRecipe(r, factor) {
   const log = [];
   for (const ing of r.ingredients) {
     let left = ing.qty * factor;
-    const items = data.pantry.filter(i => i.productId === ing.productId && compatible(i.unit, ing.unit)).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+    const items = pantryOf(ing.productId).filter(i => compatible(i.unit, ing.unit)).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
     for (const it of items) {
       if (left <= 0) break;
       const avail = fromBase(toBase(it.qty, it.unit), ing.unit);
@@ -655,6 +749,11 @@ function parseQuick(str) {
     m = s.match(new RegExp(`^(.+?)\\s+(\\d+(?:[.,]\\d+)?)\\s*(${u})?\\.?$`, 'i'));
     if (m) { s = m[1]; qty = num(m[2]); unit = m[3] ? UNIT_ALIASES[m[3].toLowerCase()] : null; }
   }
+  // „2 x 500 g Mehl“ → 1000 g Mehl
+  if (qty && !unit) {
+    const inner = s.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${u})\\.?\\s+(.+)$`, 'i'));
+    if (inner) { qty = round(qty * num(inner[1]), 3); unit = UNIT_ALIASES[inner[2].toLowerCase()]; s = inner[3]; }
+  }
   return { name: s.trim(), qty, unit };
 }
 
@@ -673,9 +772,10 @@ function render() {
   $('#hh-name').textContent = data.name;
   document.body.classList.toggle('home', ui.tab === 'home');
   document.body.dataset.tab = ui.tab;
+  _memo = new Map();
   const views = { ausgaben: viewMoney, home: viewKitchen, vorrat: viewPantry, liste: viewList, rezepte: viewRecipes, schrank: viewCabinet, mehr: viewMore };
   if (!views[ui.tab]) ui.tab = 'home';
-  $('#view').innerHTML = views[ui.tab]();
+  try { $('#view').innerHTML = views[ui.tab](); } finally { _memo = null; }
 
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch (e) { } } }
   if (ui.tab === 'liste') updateQuickInfo();
@@ -746,7 +846,7 @@ function hhStock() {
 function viewCabinet() {
   const list = hhStock();
   const rows = list.map(({ p, have, onList }) => `<div class="item stock ${have <= 0 ? 'empty-s' : have <= 1 ? 'low' : ''}" style="cursor:default">
-      <div class="emoji">${cat(p.categoryId).emoji}</div>
+      <div class="emoji">${esc(cat(p.categoryId).emoji)}</div>
       <div class="grow"><div class="item-name">${esc(p.name)}</div><div class="item-meta">${onList ? 'auf der Liste' : have <= 0 ? 'leer – nachkaufen?' : have <= 1 ? 'nur noch 1' : 'genug da'}</div></div>
       <button class="mini" data-action="hh-dec" data-id="${p.id}" aria-label="Eins weniger">−</button>
       <div class="qty">${round(have, 2).toLocaleString('de-AT')}<small>${esc(p.unit)}</small></div>
@@ -764,7 +864,7 @@ function itemRow(i) {
   const dl = daysLeft(i), lv = level(dl), lab = daysLabel(dl);
   const age = daysBetween(i.addedAt, today());
   return `<div class="item lvl-${lv}" data-action="pantry-edit" data-id="${i.id}">
-    <div class="emoji">${cat(p.categoryId).emoji}</div>
+    <div class="emoji">${esc(cat(p.categoryId).emoji)}</div>
     <div class="grow">
       <div class="item-name">${esc(p.name)}${i.opened ? '<span class="tag opened">offen</span>' : ''}</div>
       <div class="item-meta">${fmtQty(i.qty, i.unit)}${(() => { const v = itemValue(i); return v != null ? ` · ≈ ${money(v)}` : ''; })()} · ${age === 0 ? 'heute gekauft' : age === 1 ? 'seit gestern' : `seit ${age} Tagen`} · bis ${fmtDate(i.expiresAt)}</div>
@@ -789,7 +889,7 @@ function viewPantry() {
     body = sortedCats().map(c => {
       const its = items.filter(i => prod(i.productId)?.categoryId === c.id).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
       if (!its.length) return '';
-      return `<div class="cat-head">${c.emoji} ${esc(c.name)} <span class="muted">· ${its.length}</span></div><div class="stack">${its.map(itemRow).join('')}</div>`;
+      return `<div class="cat-head">${esc(c.emoji)} ${esc(c.name)} <span class="muted">· ${its.length}</span></div><div class="stack">${its.map(itemRow).join('')}</div>`;
     }).join('');
   }
   const alert = urgent.length && !q ? `<div class="alert">
@@ -813,7 +913,7 @@ function listRow(s) {
   const have = haveQty(s.productId, s.unit);
   const recs = (s.recipeIds || []).map(id => data.recipes.find(r => r.id === id)).filter(Boolean);
   const meta = [
-    recs.length ? recs.map(r => `<span class="tag rec">${r.emoji || '🍽'} ${esc(r.name)}</span>`).join('') : '',
+    recs.length ? recs.map(r => `<span class="tag rec">${esc(r.emoji || '🍽')} ${esc(r.name)}</span>`).join('') : '',
     !s.checked && (have.qty > 0 || have.other.length) ? `daheim: ${[have.qty > 0 ? fmtQty(have.qty, s.unit) : '', ...have.other].filter(Boolean).join(', ')}` : '',
     '',
   ].filter(Boolean).join(' ');
@@ -838,7 +938,7 @@ function suggCard({ r, s }) {
     return `<b>${n}</b>`;
   }).join(', ');
   return `<div class="card sugg" data-action="recipe-open" data-id="${r.id}">
-    <div class="sugg-top"><div class="emoji">${r.emoji || '🍽'}</div><div class="grow"><div class="recipe-name">${esc(r.name)}</div><small>${s.uses.length}/${r.ingredients.length} daheim</small></div></div>
+    <div class="sugg-top"><div class="emoji">${esc(r.emoji || '🍽')}</div><div class="grow"><div class="recipe-name">${esc(r.name)}</div><small>${s.uses.length}/${r.ingredients.length} daheim</small></div></div>
     <div class="uses">nutzt ${uses}${s.uses.length > 3 ? ' …' : ''}</div>
     <button class="btn small primary" data-action="recipe-open" data-id="${r.id}">→</button>
   </div>`;
@@ -850,7 +950,7 @@ function viewList() {
   const groups = shopCats().map(c => {
     const its = open.filter(s => (prod(s.productId)?.categoryId || 'cat-sonst') === c.id).sort((a, b) => (prod(a.productId)?.name || '').localeCompare(prod(b.productId)?.name || ''));
     if (!its.length) return '';
-    return `<div class="cat-head">${c.emoji} ${esc(c.name)}</div><div class="stack">${its.map(listRow).join('')}</div>`;
+    return `<div class="cat-head">${esc(c.emoji)} ${esc(c.name)}</div><div class="stack">${its.map(listRow).join('')}</div>`;
   }).join('');
   const ests = open.map(s => estPrice(s.productId, s.qty, s.unit));
   const estSum = ests.reduce((a, v) => a + (v || 0), 0), unknown = ests.filter(v => v == null).length;
@@ -881,11 +981,11 @@ function updateQuickInfo() {
   const p = prodByName(name);
   if (p) {
     const c = cat(p.categoryId), have = haveQty(p.id, unit || p.unit);
-    el.innerHTML = `${c.emoji} ${esc(c.name)} · <b>${fmtQty(qty || 1, unit || p.unit)}</b>${have.qty > 0 ? ` · <span class="muted">daheim: ${fmtQty(have.qty, unit || p.unit)}</span>` : ''}`;
+    el.innerHTML = `${esc(c.emoji)} ${esc(c.name)} · <b>${fmtQty(qty || 1, unit || p.unit)}</b>${have.qty > 0 ? ` · <span class="muted">daheim: ${fmtQty(have.qty, unit || p.unit)}</span>` : ''}`;
   } else {
     if (!ui.quickCat || ui.quickCatFor !== norm(name)) { ui.quickCat = guessCat(name); ui.quickCatFor = norm(name); }
     el.innerHTML = `<div class="muted" style="margin-bottom:8px">Neu: <b style="color:var(--ink)">${esc(name)}</b> ${qty ? '· ' + fmtQty(qty, unit || guessUnit(name, ui.quickCat)) : ''} – Kategorie?</div>
-      <div class="chips">${sortedCats().map(c => `<button type="button" class="chip ${c.id === ui.quickCat ? 'on' : ''}" data-action="quick-cat" data-id="${c.id}">${c.emoji} ${esc(c.name)}</button>`).join('')}</div>
+      <div class="chips">${sortedCats().map(c => `<button type="button" class="chip ${c.id === ui.quickCat ? 'on' : ''}" data-action="quick-cat" data-id="${c.id}">${esc(c.emoji)} ${esc(c.name)}</button>`).join('')}</div>
       <div class="hint">Haltbarkeit danach: ${cat(ui.quickCat).shelfDays} Tage (änderbar unter Mehr → Artikel)</div>`;
   }
 }
@@ -898,7 +998,7 @@ function recipeCard(r, s) {
   }).join('');
   const ok = canCook(r);
   return `<div class="card recipe" data-action="recipe-open" data-id="${r.id}">
-    <div class="emoji">${r.emoji || '🍽'}${ok ? '<i class="okb" title="Alles daheim">✓</i>' : ''}</div>
+    <div class="emoji">${esc(r.emoji || '🍽')}${ok ? '<i class="okb" title="Alles daheim">✓</i>' : ''}</div>
     <div class="grow"><div class="recipe-name">${esc(r.name)}${recipeSeasonal(r) ? ' <span class="ico" title="Saison">🌱</span>' : ''}</div>
       <small>${s.uses.length}/${r.ingredients.filter(g => !g.optional).length} daheim</small>
       ${chips ? `<div class="match">${chips}</div>` : ''}
@@ -930,7 +1030,7 @@ function weekStrip() {
   return `<div class="week card">
     ${days.map((d, k) => { const ps = planOn(d); const dt = parseYmd(d);
       return `<button class="wday ${ps.length ? 'has' : ''} ${k === 0 ? 'today' : ''}" data-action="plan-day" data-d="${d}" aria-label="${dt.toLocaleDateString('de-AT', { weekday: 'long' })}">
-        <small>${k === 0 ? 'Heute' : WD[dt.getDay()]}</small><span class="wemo">${ps.length ? ps.map(x => data.recipes.find(r => r.id === x.recipeId)?.emoji || '🍽').slice(0, 2).join('') : '<i>+</i>'}</span></button>`; }).join('')}
+        <small>${k === 0 ? 'Heute' : WD[dt.getDay()]}</small><span class="wemo">${ps.length ? ps.map(x => esc(data.recipes.find(r => r.id === x.recipeId)?.emoji || '🍽')).slice(0, 2).join('') : '<i>+</i>'}</span></button>`; }).join('')}
     <div class="wact"><button class="icon-round" data-action="plan-auto" aria-label="Woche automatisch füllen" title="Automatisch füllen">✨</button>${any ? `<button class="icon-round primary" data-action="plan-shop" aria-label="Alles für die Woche auf die Liste" title="Woche einkaufen">🛒</button>` : ''}</div>
   </div>`;
 }
@@ -939,10 +1039,10 @@ function sheetPlanDay(d) {
   const title = d === today() ? 'Heute' : dt.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'short' });
   const list = data.recipes.map(r => ({ r, s: scoreRecipe(r), ok: canCook(r) })).sort((a, b) => (b.ok - a.ok) || b.s.score - a.s.score);
   openSheet(`<div class="sheet-head"><h2>${title}</h2></div>
-    ${ps.length ? `<div class="stack" style="margin-bottom:16px">${ps.map(x => { const r = data.recipes.find(y => y.id === x.recipeId); return `<div class="card plan-row"><span class="emoji">${r.emoji || '🍽'}</span><b class="grow">${esc(r.name)}</b>
+    ${ps.length ? `<div class="stack" style="margin-bottom:16px">${ps.map(x => { const r = data.recipes.find(y => y.id === x.recipeId); return `<div class="card plan-row"><span class="emoji">${esc(r.emoji || '🍽')}</span><b class="grow">${esc(r.name)}</b>
       <div class="stepper small-stepper"><button data-action="plan-factor" data-id="${x.id}" data-d="-1">−</button><output>×${round(x.factor || 1, 2).toLocaleString('de-AT')}</output><button data-action="plan-factor" data-id="${x.id}" data-d="1">+</button></div>
       <button class="icon-round" data-action="plan-open" data-id="${x.id}" aria-label="Öffnen">→</button><button class="icon-round" data-action="plan-del" data-id="${x.id}" aria-label="Entfernen">✕</button></div>`; }).join('')}</div>` : ''}
-    <div class="pick">${list.map(({ r, ok }) => `<button class="pick-r" data-action="plan-set" data-d="${d}" data-id="${r.id}"><span>${r.emoji || '🍽'}${ok ? '<i class="okb">✓</i>' : ''}</span><small>${esc(r.name)}</small></button>`).join('')}</div>`);
+    <div class="pick">${list.map(({ r, ok }) => `<button class="pick-r" data-action="plan-set" data-d="${d}" data-id="${r.id}"><span>${esc(r.emoji || '🍽')}${ok ? '<i class="okb">✓</i>' : ''}</span><small>${esc(r.name)}</small></button>`).join('')}</div>`);
 }
 /** Alles, was für die geplanten Rezepte der Woche fehlt – Vorrat wird nur einmal verteilt */
 function planNeeds() {
@@ -951,7 +1051,7 @@ function planNeeds() {
   const avail = (pid, u) => {
     const k = key(pid, u);
     if (!(k in stock)) {
-      const h = data.pantry.filter(i => i.productId === pid && compatible(i.unit, u)).reduce((a, i) => a + toBase(i.qty, i.unit), 0);
+      const h = pantryOf(pid).filter(i => compatible(i.unit, u)).reduce((a, i) => a + toBase(i.qty, i.unit), 0);
       const l = data.shopping.filter(x => !x.checked && x.productId === pid && compatible(x.unit, u)).reduce((a, x) => a + toBase(x.qty, x.unit), 0);
       stock[k] = h + l;
     }
@@ -994,7 +1094,8 @@ const SEASON = {
 };
 const SEASON_NAMES = { kraut: 'Kraut', 'rote rübe': 'Rote Rüben', kohlsprosse: 'Kohlsprossen', eierschwammerl: 'Eierschwammerl', paradeis: 'Paradeiser', fisole: 'Fisolen', erdäpfel: 'Erdäpfel', kren: 'Kren' };
 const SEASON_SHOW = ['spargel', 'bärlauch', 'rhabarber', 'erdbeer', 'kirsch', 'marille', 'himbeer', 'heidelbeer', 'zwetschke', 'apfel', 'birne', 'traube', 'quitte', 'tomate', 'gurke', 'paprika', 'zucchini', 'melanzani', 'fisole', 'erbse', 'mais', 'salat', 'radieschen', 'kohlrabi', 'brokkoli', 'karfiol', 'spinat', 'mangold', 'fenchel', 'kraut', 'rotkraut', 'kohlsprosse', 'grünkohl', 'chinakohl', 'lauch', 'kürbis', 'karotte', 'rote rübe', 'sellerie', 'pastinake', 'schwarzwurzel', 'kartoffel', 'zwiebel', 'knoblauch', 'vogerlsalat', 'radicchio', 'kren', 'eierschwammerl', 'steinpilz', 'topinambur'];
-const seasonKey = name => { const n = norm(name); return Object.keys(SEASON).filter(k => n.includes(k)).sort((a, b) => b.length - a.length)[0] || null; };
+const _sk = new Map();
+const seasonKey = name => { const n = norm(name); if (_sk.has(n)) return _sk.get(n); const k = Object.keys(SEASON).filter(k => n.includes(k)).sort((a, b) => b.length - a.length)[0] || null; _sk.set(n, k); return k; };
 function inSeason(name, month = new Date().getMonth() + 1) {
   if (/tk|tiefkühl|dose|passiert|pulver|flocken|soße|sauce|öl|getrocknet|rest\)/i.test(name)) return false;
   const k = seasonKey(name); return k ? SEASON[k].includes(month) : false;
@@ -1077,7 +1178,7 @@ async function handleBarcode(code, ctx) {
   } else {
     const s = addToShopping(p.id, p.packQty && compatible(p.packUnit, p.unit) ? 1 : 1, p.unit);
     commit(s, p);
-    toast(`${cat(p.categoryId).emoji} ${esc(p.name)}`);
+    toast(`${esc(cat(p.categoryId).emoji)} ${esc(p.name)}`);
   }
 }
 const SCAN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 8v8M11 8v8M13.5 8v8M16 8v8"/></svg>';
@@ -1086,7 +1187,7 @@ const SCAN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5a1
 // Foto → Texterkennung (Tesseract, läuft im Browser) → Positionen mit Preis → Abgleich mit Wagen & Artikeln
 function parseReceipt(text) {
   const P = '(-?\\d{1,4}[.,]\\d{2})';
-  const PRICE = new RegExp(P + '\\s*(?:[A-H]|\\*|EUR|€)?\\s*$', 'i');
+  const PRICE = new RegExp(P + '\\s*(?:[A-H]|\\*|EUR|€)?(?:\\s+[^\\sA-Za-zÄÖÜäöüß0-9]{1,2}|\\s+[A-Z]{2}|\\s+\\d)?\\s*$', 'i');
   const PRICE_ONLY = new RegExp('^(?:[A-H]\\s+)?' + P + '\\s*(?:[A-H]|\\*)?$', 'i');
   const SKIP = /^(zwischensumme|bar\b|bankomat|karte|kredit|maestro|visa|mastercard|debit|rückgeld|retour|gegeben|mwst|ust|netto|brutto|steuer|uid|atu\s?\d|filiale|kassa|kasse|bon\b|beleg|datum|uhrzeit|zeit\b|danke|tel\b|www|zahlung|betrag|anzahl|artikel\b|treuepunkte|ihr vorteil|sie sparen|kundenbeleg|trace|terminal|pos-info|as-|capt|contactless|vu-nr|nr\.)/i;
   const DISCOUNT = /rabatt|aktion|nachlass|bonus|gutschein|minus|ersparnis|korrektur|preisred/i;
@@ -1094,11 +1195,15 @@ function parseReceipt(text) {
   // Kopf überspringen, wenn „Datum“ vor der Summe steht (z. B. Billa)
   // Störzeichen am Zeilenanfang (Hintergrund/Rand im Foto) entfernen: kurze Großbuchstaben-/Zeichen-Fetzen
   lines = lines.map(l => l.replace(/^(?:(?:[^A-Za-zÄÖÜäöüß0-9\s]{1,3}|[A-ZÄÖÜ]{1,3}|[a-z]{1,2})\s+)+(?=\S{2,})/, m => /^(IC|CV)\s/.test(m) ? m : ''));
-  const isSum = l => /^(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l);
+  const isSum = l => /^(?:\S{1,3}\s+)?(summe|gesamt|total|zu zahlen|endsumme)\b/i.test(l);
   const iSum = lines.findIndex(isSum);
   const iDat = lines.findIndex(l => /\bdatum\b/i.test(l));
   if (iDat >= 0 && iSum > iDat) lines = lines.slice(iDat + 1);
   const items = []; let pendingName = null, pendingQty = null, pendingW = null, total = null, deposit = 0;
+  // Billa-Stil: Steuerbuchstabe VOR dem Preis, Menge/Gewicht stehen VOR dem Artikel; sonst danach
+  const nBefore = lines.filter(l => /\s[A-H]\s+-?\s?\d{1,4}[.,]\d{2}\b/.test(l)).length;
+  const nAfter = lines.filter(l => /\d[.,]\d{2}\s*[A-H]\s*$/.test(l)).length;
+  const qtyBefore = nBefore >= nAfter;
   const names = [], prices = []; // für Bons, bei denen Namen und Preise getrennt erkannt wurden
   const take = (name, price) => {
     if (/pfand|leergut/i.test(name)) { deposit += price; return; }
@@ -1113,7 +1218,8 @@ function parseReceipt(text) {
     const fits = (x, v) => x && Math.abs(v - x.total) < 0.05;
     for (const pd of [pendingW, pendingQty]) {
       if (!pd) continue;
-      const tgt = next && fits(pd, next.price) ? next : prev && prev.qty === 1 && fits(pd, prev.price) ? prev : null;
+      const order = qtyBefore ? [next, prev] : [prev, next];
+      const tgt = order.find(x => x && (x === next || x.qty === 1) && fits(pd, x.price)) || null;
       if (tgt) { tgt.qty = pd.qty; if (pd.unit) tgt.unit = pd.unit; }
     }
     pendingW = null; pendingQty = null;
@@ -1132,23 +1238,24 @@ function parseReceipt(text) {
       continue;
     }
     // „2 x 1,23“ (steht bei Billa vor dem Artikel, anderswo danach) – evtl. mit Gesamtpreis
-    let m = l.match(new RegExp('^(\\d+)\\s*(?:stk|st)?\\.?\\s*[xX×*]\\s*' + P + '(?:\\s+' + P + ')?'));
+    let m = l.match(new RegExp('^(?:\\S{1,3}\\s+)?(\\d+)\\s*(?:stk|st)?\\.?\\s*[xX×*]\\s*' + P + '(?:\\s+' + P + ')?\\s*(?:[A-H]\\b)?\\s*\\S{0,3}$'));
     if (m) {
       const n = +m[1], up = num(m[2]);
       if (m[3] && pendingName) { items.push({ text: pendingName, qty: n, price: num(m[3]) }); pendingName = null; continue; }
       const prev = items[items.length - 1];
+      if (!qtyBefore && prev && prev.qty === 1 && Math.abs(prev.price - n * up) < 0.05) { prev.qty = n; continue; }
       pendingQty = { qty: n, total: n * up };
       continue;
     }
     // Gewicht: „0,506 kg x 2,99 EUR/kg“ (+ evtl. Preis am Ende)
-    m = l.match(/^(\d+[.,]\d+)\s*kg\b.*?[xX×*]\s*(\d+[.,]\d{2})\s*(?:EUR|€)?\s*\/\s*kg(?:\s+(-?\d+[.,]\d{2}))?/i);
+    m = l.match(/^(?:\S{1,3}\s+)?(\d+[.,]\d+)\s*kg\b.*?[xX×*]\s*(\d+[.,]\d{2})\s*(?:EUR|€)?\s*\/\s*kg(?:\s+(-?\d+[.,]\d{2}))?/i);
     if (m) {
       const w = { qty: num(m[1]), up: num(m[2]) };
       if (m[3]) { if (pendingName) { items.push({ text: pendingName, qty: w.qty, unit: 'kg', price: num(m[3]) }); pendingName = null; } else if (items.length) Object.assign(items[items.length - 1], { qty: w.qty, unit: 'kg' }); }
       else pendingW = { qty: w.qty, unit: 'kg', total: w.qty * w.up };
       continue;
     }
-    if (/^\d+[.,]\d+\s*kg\b/i.test(l)) continue; // Brutto/Tara-Zeile
+    if (/^(?:\S{1,3}\s+)?\d+[.,]\d+\s*kg\b/i.test(l)) continue; // Brutto/Tara-Zeile
     m = l.match(PRICE_ONLY);
     if (m) { prices.push(num(m[1])); continue; }
     m = l.match(PRICE);
@@ -1314,7 +1421,7 @@ function showReceipt({ items, total, deposit = 0 }) {
         <input type="checkbox" class="rc-chk" name="on${k}" checked aria-label="Übernehmen">
         <div class="rc-main">
           <input class="rc-name" name="n${k}" list="dl-products" value="${esc(r.name)}" data-input="rc-name" data-k="${k}">
-          <div class="rc-meta">${r.src ? `<span class="rc-src">${esc(r.src)}</span>` : '<span class="rc-src">🛒</span>'}<select name="c${k}" class="rc-cat" ${r.isNew ? '' : 'hidden'}>${sortedCats().map(c => `<option value="${c.id}" ${c.id === r.cat ? 'selected' : ''}>${c.emoji}</option>`).join('')}</select></div>
+          <div class="rc-meta">${r.src ? `<span class="rc-src">${esc(r.src)}</span>` : '<span class="rc-src">🛒</span>'}<select name="c${k}" class="rc-cat" ${r.isNew ? '' : 'hidden'}>${sortedCats().map(c => `<option value="${c.id}" ${c.id === r.cat ? 'selected' : ''}>${esc(c.emoji)}</option>`).join('')}</select></div>
         </div>
         <input class="rc-q" name="q${k}" inputmode="decimal" value="${numStr(r.qty)}" aria-label="Menge">
         <select class="rc-u" name="u${k}" aria-label="Einheit">${UNITS.map(u => `<option ${u === r.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>
@@ -1393,7 +1500,7 @@ function viewMoney() {
     ${noPrice ? `<p class="hint" style="margin:10px 4px 0">${noPrice} Einkäufe in diesem Monat ohne Preis – trag ihn beim Abhaken im Korb ein, dann wird die Schätzung genauer.</p>` : ''}
     ${cats.length ? `<div class="section-title"><span>Nach Kategorie</span></div><div class="card set" style="padding:12px 16px">${cats.map(([c, v]) => `<div class="bar-row"><span>${cat(c).emoji} ${esc(cat(c).name)}</span><div class="bar"><i style="width:${(v / maxC) * 100}%"></i></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}
     ${topW.length ? `<div class="section-title"><span>Am häufigsten weggeworfen (insgesamt)</span></div><div class="card set">${topW.map(([pid, x]) => `<div class="set-row"><span>${cat(prod(pid)?.categoryId).emoji}</span><div class="grow"><b>${esc(prod(pid)?.name || '?')}</b><div class="hint">${x.n}× weggeworfen${x.unknown ? ` · ${x.unknown}× ohne Preis` : ''}</div></div><b>${x.v ? money(x.v) : ''}</b></div>`).join('')}</div>` : ''}
-    ${rc.length ? `<div class="section-title"><span>Rezepte – Kosten pro Portion</span></div><div class="card set">${rc.map(x => `<div class="set-row click" data-action="recipe-open" data-id="${x.r.id}"><span>${x.r.emoji || '🍽'}</span><b class="grow">${esc(x.r.name)}</b><b>${money(x.c.total / x.r.servings)}</b></div>`).join('')}</div>` : ''}
+    ${rc.length ? `<div class="section-title"><span>Rezepte – Kosten pro Portion</span></div><div class="card set">${rc.map(x => `<div class="set-row click" data-action="recipe-open" data-id="${x.r.id}"><span>${esc(x.r.emoji || '🍽')}</span><b class="grow">${esc(x.r.name)}</b><b>${money(x.c.total / x.r.servings)}</b></div>`).join('')}</div>` : ''}
     ${!data.purchases.some(x => x.price) && !data.waste.length ? `<div class="empty card" style="margin-top:16px"><span class="big">💶</span>Noch keine Preise.<br>Wenn du auf der Einkaufsliste etwas abhakst, kannst du im Korb den Preis eintragen. Daraus lernt die App deine Durchschnittspreise.</div>` : ''}`;
 }
 
@@ -1424,7 +1531,7 @@ function viewMore() {
     <div class="section-title"><span>🗂 Kategorien & Haltbarkeit (Tage)</span><button class="btn ghost small" data-action="cat-new">+ Neu</button></div>
     <div class="card set" style="padding:12px 16px">
       <div class="cat-grid"><div class="hdr" style="text-align:left">Kategorie</div><div class="hdr">zu</div><div class="hdr">offen</div>
-      ${sortedCats().map(c => `<div class="click" data-action="cat-edit" data-id="${c.id}" style="cursor:pointer">${c.emoji} ${esc(c.name)}</div>
+      ${sortedCats().map(c => `<div class="click" data-action="cat-edit" data-id="${c.id}" style="cursor:pointer">${esc(c.emoji)} ${esc(c.name)}</div>
         <input class="num" type="number" min="0" value="${c.shelfDays}" data-change="cat-days" data-id="${c.id}" data-field="shelfDays">
         <input class="num" type="number" min="0" value="${c.openedDays ?? ''}" data-change="cat-days" data-id="${c.id}" data-field="openedDays">`).join('')}
       </div>
@@ -1433,7 +1540,7 @@ function viewMore() {
 
     <div class="section-title"><span>🏷 Artikel (${data.products.length})</span></div>
     <div class="card set">
-      ${[...data.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<div class="set-row click" data-action="product-edit" data-id="${p.id}"><span>${cat(p.categoryId).emoji}</span><div class="grow"><b>${esc(p.name)}</b><div class="hint">${esc(cat(p.categoryId).name)} · ${p.unit} · ${shelfDays(p)} T. / offen ${openedDays(p)} T.${p.shelfDays != null || p.openedDays != null ? ' (eigene)' : ''}${priceTag(p.id) ? ` · <b style="color:var(--ink)">${priceTag(p.id)}</b>` : ''}</div></div><span class="muted">›</span></div>`).join('') || '<div class="set-row muted">Noch keine Artikel</div>'}
+      ${[...data.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => `<div class="set-row click" data-action="product-edit" data-id="${p.id}"><span>${esc(cat(p.categoryId).emoji)}</span><div class="grow"><b>${esc(p.name)}</b><div class="hint">${esc(cat(p.categoryId).name)} · ${p.unit} · ${shelfDays(p)} T. / offen ${openedDays(p)} T.${p.shelfDays != null || p.openedDays != null ? ' (eigene)' : ''}${priceTag(p.id) ? ` · <b style="color:var(--ink)">${priceTag(p.id)}</b>` : ''}</div></div><span class="muted">›</span></div>`).join('') || '<div class="set-row muted">Noch keine Artikel</div>'}
     </div>
 
     <div class="section-title"><span>💶 Geld</span></div>
@@ -1468,7 +1575,7 @@ function unitSelect(name, value) {
   return `<select class="input" name="${name}">${UNITS.map(u => `<option ${u === value ? 'selected' : ''}>${u}</option>`).join('')}</select>`;
 }
 function catSelect(name, value) {
-  return `<select class="input" name="${name}">${sortedCats().map(c => `<option value="${c.id}" ${c.id === value ? 'selected' : ''}>${c.emoji} ${esc(c.name)}</option>`).join('')}</select>`;
+  return `<select class="input" name="${name}">${sortedCats().map(c => `<option value="${c.id}" ${c.id === value ? 'selected' : ''}>${esc(c.emoji)} ${esc(c.name)}</option>`).join('')}</select>`;
 }
 
 // Vorrat: Eintrag bearbeiten
@@ -1476,7 +1583,7 @@ function sheetPantryEdit(id) {
   const i = data.pantry.find(x => x.id === id); if (!i) return;
   const p = prod(i.productId), c = cat(p.categoryId), dl = daysLeft(i);
   openSheet(`
-    <div class="sheet-head"><div class="emoji">${c.emoji}</div><h2>${esc(p.name)}</h2></div>
+    <div class="sheet-head"><div class="emoji">${esc(c.emoji)}</div><h2>${esc(p.name)}</h2></div>
     <form data-form="pantry-save" data-id="${i.id}">
       <div class="card" style="padding:14px;margin-bottom:16px">
         <div class="row"><div class="grow"><b>Angebrochen / geöffnet</b><div class="hint" id="open-hint">${i.opened ? `seit ${fmtDate(i.openedAt)} offen` : `danach noch ${openedDays(p)} Tage haltbar`}</div></div>
@@ -1531,7 +1638,7 @@ function sheetListEdit(id) {
   const s = data.shopping.find(x => x.id === id); if (!s) return;
   const p = prod(s.productId);
   openSheet(`
-    <div class="sheet-head"><div class="emoji">${cat(p.categoryId).emoji}</div><h2>${esc(p.name)}</h2></div>
+    <div class="sheet-head"><div class="emoji">${esc(cat(p.categoryId).emoji)}</div><h2>${esc(p.name)}</h2></div>
     <form data-form="list-save" data-id="${s.id}">
       <div class="row"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(s.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', s.unit)}</label></div>
       <label class="field"><span>Kategorie (für den Artikel)</span>${catSelect('categoryId', p.categoryId)}</label>
@@ -1555,7 +1662,7 @@ function renderRecipeSheet() {
   const count = needs.filter(n => ui.recipeSel[n.p.id]).length;
   const s = scoreRecipe(r);
   $('#recipe-sheet').innerHTML = `
-    <div class="sheet-head"><div class="emoji" style="width:56px;height:56px;font-size:1.9rem">${r.emoji || '🍽'}</div><div class="grow"><h2>${esc(r.name)}</h2><small>Grundrezept: ${r.servings} Portionen${(() => { const c = recipeCost(r, f); return c.known ? ` · ≈ ${money(c.total)} (${money(c.total / (r.servings * f))}/Portion)${c.known < c.counted ? `, ${c.known} von ${c.counted} Preisen bekannt` : ''}` : ''; })()}</small></div><button class="btn small" data-action="recipe-edit" data-id="${r.id}">Bearbeiten</button></div>
+    <div class="sheet-head"><div class="emoji" style="width:56px;height:56px;font-size:1.9rem">${esc(r.emoji || '🍽')}</div><div class="grow"><h2>${esc(r.name)}</h2><small>Grundrezept: ${r.servings} Portionen${(() => { const c = recipeCost(r, f); return c.known ? ` · ≈ ${money(c.total)} (${money(c.total / (r.servings * f))}/Portion)${c.known < c.counted ? `, ${c.known} von ${c.counted} Preisen bekannt` : ''}` : ''; })()}</small></div><button class="btn small" data-action="recipe-edit" data-id="${r.id}">Bearbeiten</button></div>
     ${s.uses.some(u => u.dl <= warnDays()) ? `<div class="alert" style="padding:12px 14px">🔥 Verbraucht: ${s.uses.filter(u => u.dl <= 5).map(u => `<b>${esc(prod(u.productId)?.name)}</b>`).join(', ')}</div>` : ''}
     <div class="card" style="padding:14px;display:flex;align-items:center;gap:12px;margin-bottom:14px">
       <div class="grow"><b>Menge</b><div class="hint">= ${round(r.servings * f, 1)} Portionen</div></div>
@@ -1619,7 +1726,7 @@ function sheetProduct(id) {
   const p = prod(id); if (!p) return;
   const c = cat(p.categoryId);
   openSheet(`
-    <div class="sheet-head"><div class="emoji">${c.emoji}</div><h2>${esc(p.name)}</h2></div>
+    <div class="sheet-head"><div class="emoji">${esc(c.emoji)}</div><h2>${esc(p.name)}</h2></div>
     <form data-form="product-save" data-id="${p.id}">
       <label class="field"><span>Name</span><input class="input" name="name" value="${esc(p.name)}" required></label>
       <div class="row"><label class="field grow"><span>Kategorie</span>${catSelect('categoryId', p.categoryId)}</label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', p.unit)}</label></div>
@@ -1819,7 +1926,7 @@ function renderCook() {
   $('#cook').innerHTML = `
     <div class="cook-top">
       <button class="cook-x" data-action="cook-close" aria-label="Kochmodus schließen">✕</button>
-      <div class="cook-title">${r.emoji || '🍽'} ${esc(r.name)}</div>
+      <div class="cook-title">${esc(r.emoji || '🍽')} ${esc(r.name)}</div>
       <div class="stepper small-stepper"><button data-action="cook-factor" data-d="-1" aria-label="weniger">−</button><output>×${round(cook.factor, 2).toLocaleString('de-AT')}</output><button data-action="cook-factor" data-d="1" aria-label="mehr">+</button></div>
     </div>
     <div class="cook-prog">${Array.from({ length: total }, (_, k) => `<span class="${k < i ? 'past' : k === i ? 'now' : ''}" data-action="cook-go" data-n="${k}"></span>`).join('')}</div>
@@ -1919,7 +2026,32 @@ function safeRender() {
   render();
 }
 document.addEventListener('focusout', () => { if (ui.needsRender) setTimeout(() => { if (ui.needsRender && !document.activeElement?.matches('input, textarea, select')) { ui.needsRender = false; render(); } }, 50); });
-function snapshot() { const snap = JSON.stringify(data); return () => { data = JSON.parse(snap); commit(); toast('Rückgängig gemacht'); }; }
+/** Rückgängig: stellt den alten Stand als NEUE Änderung wieder her (frische Zeitstempel),
+ *  damit es auch dann hält, wenn der Sync die Änderung schon an andere Geräte verteilt hat. */
+function snapshot() {
+  const snap = JSON.parse(JSON.stringify(data));
+  return () => {
+    const t = now();
+    for (const col of COLLECTIONS) {
+      const before = new Map((snap[col] || []).map(r => [r.id, r]));
+      const out = [];
+      for (const a of data[col] || []) {
+        const r = before.get(a.id);
+        if (!r) { data.deleted[a.id] = Math.max(t, (a.updatedAt || 0) + 1); continue; }   // neu seit der Aktion → weg
+        before.delete(a.id);
+        if (stable(a) === stable(r)) { out.push(a); continue; }
+        out.push({ ...JSON.parse(JSON.stringify(r)), updatedAt: Math.max(t, (a.updatedAt || 0) + 1) });
+      }
+      for (const r of before.values())   // seit der Aktion gelöscht → zurück
+        out.push({ ...JSON.parse(JSON.stringify(r)), updatedAt: Math.max(t, (data.deleted[r.id] || 0) + 1) });
+      data[col] = out;
+    }
+    if (stable([snap.name, snap.settings]) !== stable([data.name, data.settings])) {
+      data.name = snap.name; data.settings = snap.settings; data.metaUpdatedAt = Math.max(t, (data.metaUpdatedAt || 0) + 1);
+    }
+    commit(); toast('Rückgängig gemacht');
+  };
+}
 
 // ---------------------------------------------------------------- Aktionen
 const actions = {

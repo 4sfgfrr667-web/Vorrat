@@ -688,3 +688,7 @@ label.field > span { font-family: var(--hand); font-size: 1.25rem; font-weight: 
 .days { display: flex; flex-direction: column; align-items: center; min-width: 58px; }
 .days small { display: block; margin-top: 2px; }
 .lvl-danger .days b::before, .lvl-expired .days b::before { inset: -2px -12px -4px -12px; }
+.set-row { flex-wrap: wrap; }
+.set-row > .btn { white-space: normal; }
+/* lange Listen: nur zeichnen, was sichtbar ist */
+.item, .li, .card.recipe, .set-row { content-visibility: auto; contain-intrinsic-size: auto 60px; }
