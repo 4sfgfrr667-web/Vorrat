@@ -396,6 +396,35 @@ const Sync = {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.run(), ms);
   },
+  names: {},
+  /** Haushalte im Repo, die auf diesem Gerät noch fehlen: [{ id, name }] */
+  async remoteHouseholds() {
+    const dir = (this.cfg.dir || 'haushalte').replace(/^\/|\/$/g, '');
+    const res = await this.req('GET', dir);
+    if (res.status === 404) return [];
+    if (!res.ok) throw new Error(await errText(res));
+    const list = await res.json();
+    const out = [];
+    for (const f of Array.isArray(list) ? list : []) {
+      if ((f.type && f.type !== 'file') || !String(f.name).endsWith('.json')) continue;
+      const id = f.name.slice(0, -5);
+      if (!/^[\w.-]+$/.test(id) || config.households.find(h => h.id === id)) continue;
+      if (!this.names[id]) { try { const r = await this.pull(id); if (r) this.names[id] = String(r.data.name || id); } catch (e) { } }
+      out.push({ id, name: this.names[id] || id });
+    }
+    return out;
+  },
+  /** Haushalt aus dem Repo auf dieses Gerät holen und aktiv setzen */
+  async adopt(id) {
+    if (!/^[\w.-]+$/.test(id)) throw new Error('Ungültiger Haushalt.');
+    const r = await this.pull(id);
+    if (!r) throw new Error('Diesen Haushalt gibt es im Repo nicht mehr.');
+    migrate(r.data);
+    saveHH(id, r.data);
+    if (!config.households.find(h => h.id === id)) config.households.push({ id, name: r.data.name || id });
+    config.active = id; saveConfig();
+    data = loadHH(id) || r.data; migrate(data);
+  },
   async discover() {
     const dir = (this.cfg.dir || 'haushalte').replace(/^\/|\/$/g, '');
     const res = await this.req('GET', dir);
@@ -1515,7 +1544,10 @@ function viewMore() {
 
     <div class="section-title"><span>🏠 Haushalte</span></div>
     <div class="card set">
-      ${config.households.map(h => `<div class="set-row click" data-action="hh-switch" data-id="${h.id}"><span style="font-size:1.2rem">${h.id === config.active ? '🟢' : '⚪️'}</span><div class="grow"><b>${esc(h.name)}</b>${h.id === config.active ? '<div class="hint">aktiv</div>' : ''}</div>${h.id === config.active ? `<button class="btn small" data-action="hh-rename">Umbenennen</button>` : ''}</div>`).join('')}
+      ${config.households.map(h => `<div class="set-row click" data-action="hh-switch" data-id="${esc(h.id)}"><span style="font-size:1.2rem">${h.id === config.active ? '🟢' : '⚪️'}</span><div class="grow"><b>${hhLabel(h)}</b>${h.id === config.active ? '<div class="hint">aktiv</div>' : ''}</div>${h.id === config.active ? `<button class="btn small" data-action="hh-rename">Umbenennen</button>` : ''}</div>`).join('')}
+      ${Sync.configured()
+        ? '<div class="set-row click" data-action="hh-menu"><span style="font-size:1.2rem">☁️</span><div class="grow"><b>Gemeinsamen Haushalt öffnen</b><div class="hint">Haushalte aus eurem Repo, z.B. vom Handy deines Partners</div></div><span class="chev">›</span></div>'
+        : '<div class="set-row"><div class="grow hint">Einen Haushalt mit jemandem teilen? Zuerst unten bei „Sync über GitHub“ verbinden, dann könnt ihr beide denselben Haushalt öffnen.</div></div>'}
       <div class="set-row"><button class="btn small" data-action="hh-new">+ Neuer Haushalt</button>${config.households.length > 1 ? `<button class="btn small danger" data-action="hh-delete">Aktiven entfernen</button>` : ''}</div>
     </div>
 
@@ -1777,13 +1809,37 @@ function sheetGithub() {
 }
 
 // Haushalt-Menü
-function sheetHouseholds() {
+/** Name, bei gleichen Namen mit Kennung (jedes neue Gerät legt „Zuhause“ an) */
+function hhLabel(h, alle = config.households) {
+  const doppelt = alle.filter(x => x.name === h.name).length > 1;
+  return esc(h.name) + (doppelt ? ` <span class="hint">(${esc(h.id)})</span>` : '');
+}
+function sheetHouseholds(hinweis) {
   openSheet(`
     <div class="sheet-head"><h2>Haushalt</h2></div>
+    ${hinweis ? `<p class="hint" style="margin:0 2px 10px">${hinweis}</p>` : ''}
     <div class="card set">
-      ${config.households.map(h => `<div class="set-row click" data-action="hh-switch" data-id="${h.id}"><span>${h.id === config.active ? '🟢' : '⚪️'}</span><b class="grow">${esc(h.name)}</b></div>`).join('')}
+      ${config.households.map(h => `<div class="set-row click" data-action="hh-switch" data-id="${esc(h.id)}"><span>${h.id === config.active ? '🟢' : '⚪️'}</span><b class="grow">${hhLabel(h)}</b></div>`).join('')}
     </div>
-    <div class="sheet-actions"><button class="btn" data-action="hh-new">+ Neuer Haushalt</button></div>`);
+    ${Sync.configured()
+      ? `<div class="section-title"><span>Im Repo, noch nicht auf diesem Gerät</span></div>
+         <div class="card set" id="hh-remote"><div class="set-row"><span class="hint">Suche im Repo …</span></div></div>
+         <p class="hint">Gemeinsam nutzen: auf beiden Handys denselben Haushalt auswählen.</p>`
+      : `<p class="hint">Einen Haushalt mit jemandem teilen: zuerst über ⚙️ → „Sync über GitHub“ verbinden. Dann erscheinen hier alle Haushalte aus eurem Repo.</p>`}
+    <div class="sheet-actions"><button class="btn" data-action="hh-new">+ Neuer Haushalt</button></div>`, () => { if (Sync.configured()) fillRemoteHouseholds(); });
+}
+async function fillRemoteHouseholds() {
+  const box = () => $('#hh-remote');
+  try {
+    const list = await Sync.remoteHouseholds();
+    if (!box()) return;
+    const alle = [...config.households, ...list];
+    box().innerHTML = list.length
+      ? list.map(h => `<div class="set-row click" data-action="hh-adopt" data-id="${esc(h.id)}"><span>☁️</span><b class="grow">${hhLabel(h, alle)}</b><span class="btn small">Öffnen</span></div>`).join('')
+      : '<div class="set-row"><span class="hint">Alle Haushalte aus dem Repo sind schon auf diesem Gerät.</span></div>';
+  } catch (e) {
+    if (box()) box().innerHTML = `<div class="set-row"><span class="hint" style="color:var(--red)">${esc(e.message)}</span></div>`;
+  }
 }
 
 // ---------------------------------------------------------------- Links & Videos
@@ -2271,6 +2327,18 @@ const actions = {
     closeSheet(); render(); Sync.schedule(100); importRecipeFile();
     toast(`Haushalt: ${esc(data.name)}`);
   },
+  'hh-adopt': async el => {
+    if (el.dataset.busy) return;
+    el.dataset.busy = '1'; el.style.opacity = '.5';
+    try {
+      await Sync.adopt(el.dataset.id);
+      closeSheet(); render(); Sync.schedule(100); importRecipeFile();
+      toast(`Haushalt: ${esc(data.name)}`);
+    } catch (e) {
+      delete el.dataset.busy; el.style.opacity = '';
+      toast(esc(e.message));
+    }
+  },
   'hh-new': async () => {
     const name = await askText('Name des Haushalts (z.B. „WG“, „Eltern“):'); if (!name) return;
     const id = name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) + '-' + Math.random().toString(36).slice(2, 6);
@@ -2441,6 +2509,7 @@ const forms = {
       if (Sync.state === 'error') throw new Error(Sync.msg);
       closeSheet(); render();
       toast(added ? `Verbunden – ${added} Haushalt(e) aus dem Repo geladen` : 'Verbunden & synchronisiert ✓');
+      if (added) sheetHouseholds('Welchen Haushalt wollt ihr gemeinsam nutzen? Tippe ihn an.');
     } catch (e) {
       msg.textContent = e.message; msg.style.color = 'var(--red)';
     }

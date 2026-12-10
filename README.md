@@ -44,7 +44,12 @@ Das App-Repo muss öffentlich sein, weil GitHub Pages bei privaten Repos ein kos
 5. App öffnen → **Mehr → Sync → Verbinden** → Benutzername, `vorrat-daten`, Token eingeben.
 6. **Am Handy:** die Seite öffnen → Teilen → „Zum Home-Bildschirm“ (iPhone) bzw. „App installieren“ (Android) → dort ebenfalls verbinden. Die Haushalte werden aus dem Repo geladen.
 
-**Teilen mit anderen Personen:** Füge sie im Daten-Repo als Collaborator hinzu. Danach erstellen sie ihren eigenen Token und verbinden sich.
+**Einen Haushalt mit anderen teilen (z. B. Partner/in):**
+1. Erstelle in deinem GitHub-Account einen zweiten Token wie in Schritt 4 (nur `vorrat-daten`, Contents: Read and write). Die andere Person braucht keinen eigenen GitHub-Account. Ein Fine-grained Token aus *ihrem* Account käme nicht an dein Repo, auch nicht als Collaborator.
+2. Auf ihrem Handy: ⚙️ → Sync über GitHub → Verbinden, mit deinem Benutzernamen, `vorrat-daten` und dem neuen Token.
+3. Danach fragt die App, welchen Haushalt ihr gemeinsam nutzen wollt. Später geht das jederzeit über ⚙️ → Haushalte → **Gemeinsamen Haushalt öffnen**.
+
+Gleicher Name heißt nicht gleicher Haushalt: Jedes neue Gerät legt einen eigenen „Zuhause“ an. Bei gleichen Namen zeigt die App die Kennung in Klammern. Am besten gebt ihr dem gemeinsamen Haushalt einen eindeutigen Namen.
 
 ## Eigene Rezepte: `rezepte.json`
 Die Datei `rezepte.json` liegt im App-Repo direkt neben `index.html`. Beim Öffnen liest die App sie ein:
