@@ -19,7 +19,12 @@ const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new D
 const today = () => ymd(new Date());
 const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + Math.round(n)); return ymd(d); };
 const daysBetween = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
-const fmtDate = s => parseYmd(s).toLocaleDateString('de-AT', { day: 'numeric', month: 'short', year: parseYmd(s).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+const _df = { y: new Intl.DateTimeFormat('de-AT', { day: 'numeric', month: 'short', year: 'numeric' }), n: new Intl.DateTimeFormat('de-AT', { day: 'numeric', month: 'short' }), c: new Map() };
+const fmtDate = s => {
+  const k = s + '|' + new Date().getFullYear(); let v = _df.c.get(k);
+  if (v === undefined) { const d = parseYmd(s); v = (d.getFullYear() !== new Date().getFullYear() ? _df.y : _df.n).format(d); if (_df.c.size > 2000) _df.c.clear(); _df.c.set(k, v); }
+  return v;
+};
 
 // ---------------------------------------------------------------- Einheiten
 const UNITS = ['Stk', 'g', 'kg', 'ml', 'l', 'Pkg', 'Dose', 'Becher', 'Glas', 'Flasche', 'Bund', 'Portion', 'EL', 'TL'];
@@ -30,13 +35,18 @@ const toBase = (q, u) => (UNIT_BASE[u] ? q * UNIT_BASE[u][1] : q);
 const fromBase = (v, u) => (UNIT_BASE[u] ? v / UNIT_BASE[u][1] : v);
 const COUNT_UNITS = ['Stk', 'Pkg', 'Dose', 'Becher', 'Glas', 'Flasche', 'Bund', 'Portion'];
 const compatible = (a, b) => baseOf(a) === baseOf(b);
+// Zahlenformate einmal anlegen (toLocaleString ist bei tausenden Zeilen spürbar langsam)
+const NF = (() => {
+  const f = o => { const x = new Intl.NumberFormat('de-AT', o); return v => x.format(v); };
+  return { int: f({ maximumFractionDigits: 3 }), money: f({ minimumFractionDigits: 2, maximumFractionDigits: 2 }), price: f({ useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 }), num: f({ useGrouping: false, maximumFractionDigits: 3 }) };
+})();
 function fmtQty(q, u) {
   let v = q, unit = u;
   if (u === 'g' && q >= 1000) { v = q / 1000; unit = 'kg'; }
   if (u === 'ml' && q >= 1000) { v = q / 1000; unit = 'l'; }
   if (u === 'kg' && q < 1) { v = q * 1000; unit = 'g'; }
   if (u === 'l' && q < 1) { v = q * 1000; unit = 'ml'; }
-  return `${round(v).toLocaleString('de-AT')} ${unit}`;
+  return `${NF.int(round(v))} ${unit}`;
 }
 
 // ---------------------------------------------------------------- Standard-Daten
@@ -156,7 +166,8 @@ function saveHH(id, d) { try { localStorage.setItem(HH_KEY(id), JSON.stringify(d
 
 /** Haushalt auf diesem Gerät vergessen; ist er aktiv, wird ein anderer aktiv */
 function forgetHousehold(id) {
-  localStorage.removeItem(HH_KEY(id));
+  try { localStorage.removeItem(HH_KEY(id)); } catch (e) { }
+  ui.lastUndo = null; $('#toast')?.classList.remove('show');
   config.households = config.households.filter(h => h.id !== id);
   if (config.active === id || !config.households.length) {
     config.active = config.households[0]?.id || null;
@@ -507,6 +518,7 @@ async function errText(res) {
 const cat = id => data.categories.find(c => c.id === id) || data.categories.find(c => c.id === 'cat-sonst') || { name: 'Sonstiges', emoji: '📦', shelfDays: 30, openedDays: 5 };
 // Schnelle Verzeichnisse: werden neu gebaut, sobald Einträge dazukommen oder wegfallen
 const _ix = {};
+const purchaseById = id => id ? byKey('purchasesById', data.purchases, 'id').get(id)?.[0] : undefined;
 function byKey(name, arr, key) {
   const c = _ix[name];
   if (c && c.arr === arr && c.len === arr.length) return c.map;
@@ -700,7 +712,7 @@ function recipeNeeds(r, factor) {
   }).filter(x => x.p);
 }
 // ---------------------------------------------------------------- Preise
-const money = v => v == null || !isFinite(v) ? '' : v.toLocaleString('de-AT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (data.settings?.currency || '€');
+const money = v => v == null || !isFinite(v) ? '' : NF.money(v) + ' ' + (data.settings?.currency || '€');
 /** Durchschnittspreis pro Basiseinheit (g, ml, Stk …) aus den letzten Einkäufen */
 let _memo = null; // nur während eines Bildaufbaus gültig
 function unitPrice(productId) {
@@ -738,7 +750,7 @@ function recipeCost(r, factor = 1) {
   return { total, known, counted };
 }
 function itemValue(i) {
-  const pu = i.purchaseId && data.purchases.find(x => x.id === i.purchaseId);
+  const pu = i.purchaseId && purchaseById(i.purchaseId);
   if (pu && pu.price > 0 && compatible(pu.unit, i.unit) && pu.qty > 0) return pu.price * toBase(i.qty, i.unit) / toBase(pu.qty, pu.unit);
   return estPrice(i.productId, i.qty, i.unit);
 }
@@ -764,8 +776,8 @@ function setRefPrice(productId, price, qty, unit) {
   p.updatedAt = now();
 }
 const priceVal = v => String(v).trim() === '' ? null : Math.max(0, num(v));
-const priceStr = v => v == null || !isFinite(v) ? '' : round(v, 2).toLocaleString('de-AT', { useGrouping: false, minimumFractionDigits: 2 });
-const numStr = v => round(v, 3).toLocaleString('de-AT', { useGrouping: false });
+const priceStr = v => v == null || !isFinite(v) ? '' : NF.price(round(v, 2));
+const numStr = v => NF.num(round(v, 3));
 
 function addToShopping(productId, qty, unit, recipeId) {
   const ex = data.shopping.find(s => !s.checked && s.productId === productId && compatible(s.unit, unit));
@@ -987,7 +999,7 @@ function listRow(s) {
   </div>`;
 }
 function priceField(s) {
-  const pu = { price: s.price ?? (s.purchaseId && data.purchases.find(x => x.id === s.purchaseId)?.price) };
+  const pu = { price: s.price ?? (s.purchaseId && purchaseById(s.purchaseId)?.price) };
   const e = estPrice(s.productId, s.qty, s.unit);
   return `<div class="price-in"><span class="li-qty">${fmtQty(s.qty, s.unit)}</span><label><input inputmode="decimal" enterkeyhint="done" aria-label="Preis" placeholder="${e != null ? round(e, 2).toLocaleString('de-AT') : 'Preis'}" value="${pu && pu.price ? round(pu.price, 2).toLocaleString('de-AT') : ''}" data-change="price" data-id="${s.id}"><i>${esc(data.settings?.currency || '€')}</i></label></div>`;
 }
@@ -1656,7 +1668,7 @@ function sheetPantryEdit(id) {
       <div class="row" style="gap:8px"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(i.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', i.unit)}</label></div>
       <label class="field"><span>Haltbar bis</span><input class="input" type="date" name="expiresAt" value="${i.expiresAt}"></label>
       <div class="chips" style="margin:-4px 0 14px">${[['+1 T.', 1], ['+3 T.', 3], ['+1 W.', 7], ['+1 M.', 30]].map(([l, n]) => `<button type="button" class="chip" data-action="exp-plus" data-n="${n}">${l}</button>`).join('')}</div>
-      ${(() => { const pu = i.purchaseId && data.purchases.find(x => x.id === i.purchaseId); const v = itemValue(i); return `<label class="field"><span>Preis für diese Menge (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" value="${pu?.price ? priceStr(pu.price) : ''}" placeholder="${v != null ? '≈ ' + priceStr(v) : 'z.B. 2,49'}"></label>`; })()}
+      ${(() => { const pu = i.purchaseId && purchaseById(i.purchaseId); const v = itemValue(i); return `<label class="field"><span>Preis für diese Menge (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" value="${pu?.price ? priceStr(pu.price) : ''}" placeholder="${v != null ? '≈ ' + priceStr(v) : 'z.B. 2,49'}"></label>`; })()}
       <p class="hint">🛒 ${fmtDate(i.addedAt)} · ${dl < 0 ? `<b style="color:var(--red)">abgelaufen</b>` : `noch ${dl} T.`}</p>
       <div class="sheet-actions">
         <button type="submit" class="btn primary">Speichern</button>
@@ -2117,8 +2129,9 @@ document.addEventListener('focusout', () => { if (ui.needsRender) setTimeout(() 
 /** Rückgängig: stellt den alten Stand als NEUE Änderung wieder her (frische Zeitstempel),
  *  damit es auch dann hält, wenn der Sync die Änderung schon an andere Geräte verteilt hat. */
 function snapshot() {
-  const snap = JSON.parse(JSON.stringify(data));
+  const snap = JSON.parse(JSON.stringify(data)), hh = config.active;
   return () => {
+    if (config.active !== hh) return;   // anderer Haushalt aktiv → nichts anfassen
     const t = now();
     for (const col of COLLECTIONS) {
       const before = new Map((snap[col] || []).map(r => [r.id, r]));
@@ -2480,7 +2493,7 @@ const forms = {
     if (f.expiresAt.value) i.expiresAt = f.expiresAt.value;
     const pr = priceVal(f.price.value);
     if (pr != null) {
-      const pu = i.purchaseId && data.purchases.find(x => x.id === i.purchaseId);
+      const pu = i.purchaseId && purchaseById(i.purchaseId);
       if (pu) { pu.price = pr; pu.updatedAt = now(); }
       setRefPrice(i.productId, pr, i.qty, i.unit);
     }
