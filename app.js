@@ -154,6 +154,16 @@ function saveConfig() { try { localStorage.setItem(CFG_KEY, JSON.stringify(confi
 function loadHH(id) { try { const d = JSON.parse(localStorage.getItem(HH_KEY(id))); if (d) migrate(d); return d; } catch (e) { return null; } }
 function saveHH(id, d) { try { localStorage.setItem(HH_KEY(id), JSON.stringify(d)); } catch (e) { storageFail(e); } }
 
+/** Haushalt auf diesem Gerät vergessen; ist er aktiv, wird ein anderer aktiv */
+function forgetHousehold(id) {
+  localStorage.removeItem(HH_KEY(id));
+  config.households = config.households.filter(h => h.id !== id);
+  if (config.active === id || !config.households.length) {
+    config.active = config.households[0]?.id || null;
+    ensureHousehold();
+  }
+  saveConfig();
+}
 function ensureHousehold() {
   if (!config.households.length) {
     const id = 'zuhause-' + Math.random().toString(36).slice(2, 7);
@@ -354,6 +364,13 @@ const Sync = {
   async syncOne(id, attempt = 0) {
     const local = id === config.active ? data : (loadHH(id) || emptyData('Haushalt'));
     const remote = await this.pull(id);
+    if (remote && remote.data && remote.data.removedAt) {
+      // auf einem anderen Gerät ganz gelöscht: hier auch entfernen, nicht wieder hochladen
+      const name = config.households.find(h => h.id === id)?.name || remote.data.name || id;
+      forgetHousehold(id);
+      this.removedNames.push(name);
+      return;
+    }
     const merged = remote ? mergeData(local, remote.data) : local;
     migrate(merged);
     if (id === config.active) {
@@ -376,8 +393,9 @@ const Sync = {
     this.running = (async () => {
       try {
         const ids = all ? config.households.map(h => h.id) : [config.active];
-        for (const id of ids) await this.syncOne(id);
+        for (const id of ids) if (config.households.find(h => h.id === id)) await this.syncOne(id);
         saveConfig();
+        if (this.removedNames.length) { toast(`„${esc(this.removedNames.join('“, „'))}“ wurde auf einem anderen Gerät gelöscht`); this.removedNames = []; }
         this.lastOk = new Date();
         this.set('ok');
         safeRender();
@@ -397,6 +415,19 @@ const Sync = {
     this.timer = setTimeout(() => this.run(), ms);
   },
   names: {},
+  removed: {},
+  removedNames: [],
+  /** Haushalt im Repo als gelöscht markieren. Die Datei bleibt als Markierung liegen,
+   *  damit andere Geräte ihn entfernen statt ihn wieder hochzuladen. */
+  async removeRemote(id, name, attempt = 0) {
+    const remote = await this.pull(id);
+    if (!remote || remote.data.removedAt) return;
+    const body = { message: `${name}: gelöscht`, content: b64enc(JSON.stringify({ version: 1, name, removedAt: now() }, null, 1)), branch: this.cfg.branch || 'main', sha: remote.sha };
+    const res = await this.req('PUT', this.path(id), body);
+    if ((res.status === 409 || res.status === 422) && attempt < 3) return this.removeRemote(id, name, attempt + 1);
+    if (!res.ok) throw new Error(await errText(res));
+    this.removed[id] = true;
+  },
   /** Haushalte im Repo, die auf diesem Gerät noch fehlen: [{ id, name }] */
   async remoteHouseholds() {
     const dir = (this.cfg.dir || 'haushalte').replace(/^\/|\/$/g, '');
@@ -408,8 +439,8 @@ const Sync = {
     for (const f of Array.isArray(list) ? list : []) {
       if ((f.type && f.type !== 'file') || !String(f.name).endsWith('.json')) continue;
       const id = f.name.slice(0, -5);
-      if (!/^[\w.-]+$/.test(id) || config.households.find(h => h.id === id)) continue;
-      if (!this.names[id]) { try { const r = await this.pull(id); if (r) this.names[id] = String(r.data.name || id); } catch (e) { } }
+      if (!/^[\w.-]+$/.test(id) || config.households.find(h => h.id === id) || this.removed[id]) continue;
+      if (!this.names[id]) { try { const r = await this.pull(id); if (r && r.data.removedAt) { this.removed[id] = true; continue; } if (r) this.names[id] = String(r.data.name || id); } catch (e) { } }
       out.push({ id, name: this.names[id] || id });
     }
     return out;
@@ -418,7 +449,7 @@ const Sync = {
   async adopt(id) {
     if (!/^[\w.-]+$/.test(id)) throw new Error('Ungültiger Haushalt.');
     const r = await this.pull(id);
-    if (!r) throw new Error('Diesen Haushalt gibt es im Repo nicht mehr.');
+    if (!r || r.data.removedAt) throw new Error('Diesen Haushalt gibt es nicht mehr.');
     migrate(r.data);
     saveHH(id, r.data);
     if (!config.households.find(h => h.id === id)) config.households.push({ id, name: r.data.name || id });
@@ -438,7 +469,7 @@ const Sync = {
       if (!/^[\w.-]+$/.test(id)) continue;
       if (config.households.find(h => h.id === id)) continue;
       const r = await this.pull(id);
-      if (!r) continue;
+      if (!r || r.data.removedAt) continue;
       migrate(r.data);
       saveHH(id, r.data);
       config.households.push({ id, name: r.data.name || id });
@@ -1548,7 +1579,8 @@ function viewMore() {
       ${Sync.configured()
         ? '<div class="set-row click" data-action="hh-menu"><span style="font-size:1.2rem">☁️</span><div class="grow"><b>Gemeinsamen Haushalt öffnen</b><div class="hint">Haushalte aus eurem Repo, z.B. vom Handy deines Partners</div></div><span class="chev">›</span></div>'
         : '<div class="set-row"><div class="grow hint">Einen Haushalt mit jemandem teilen? Zuerst unten bei „Sync über GitHub“ verbinden, dann könnt ihr beide denselben Haushalt öffnen.</div></div>'}
-      <div class="set-row"><button class="btn small" data-action="hh-new">+ Neuer Haushalt</button>${config.households.length > 1 ? `<button class="btn small danger" data-action="hh-delete">Aktiven entfernen</button>` : ''}</div>
+      <div class="set-row"><button class="btn small" data-action="hh-new">+ Neuer Haushalt</button></div>
+      <div class="set-row" style="flex-wrap:wrap"><div class="grow hint" style="flex-basis:100%;margin:0">Aktiver Haushalt „${esc(data.name)}“:</div>${config.households.length > 1 ? '<button class="btn small" data-action="hh-delete">Von diesem Gerät entfernen</button>' : ''}<button class="btn small danger" data-action="hh-destroy">Ganz löschen</button></div>
     </div>
 
     <div class="section-title"><span>☁️ Sync über GitHub</span></div>
@@ -2351,11 +2383,21 @@ const actions = {
   },
   'hh-rename': async () => { const n = await askText('Neuer Name:', data.name); if (!n) return; data.name = n; data.metaUpdatedAt = now(); commit(); },
   'hh-delete': async () => {
-    if (!(await askConfirm(`„${data.name}“ von diesem Gerät entfernen?\n(Die Datei im GitHub-Repo bleibt erhalten.)`))) return;
-    localStorage.removeItem(HH_KEY(config.active));
-    config.households = config.households.filter(h => h.id !== config.active);
-    config.active = config.households[0].id; saveConfig();
-    data = loadHH(config.active); migrate(data); render();
+    if (!(await askConfirm(`„${data.name}“ nur von diesem Gerät entfernen?\n\nAuf anderen Handys und im Repo bleibt er. Du kannst ihn jederzeit über „Gemeinsamen Haushalt öffnen“ zurückholen.`, 'Entfernen'))) return;
+    forgetHousehold(config.active); render();
+  },
+  'hh-destroy': async () => {
+    const id = config.active, name = data.name, geteilt = Sync.configured();
+    const text = geteilt
+      ? `„${name}“ ganz löschen?\n\nVorrat, Einkaufsliste und Rezepte darin sind dann weg, auch auf allen anderen Handys, die diesen Haushalt nutzen (beim nächsten Öffnen).\n\nNur im Verlauf eures GitHub-Repos bleibt eine Kopie.`
+      : `„${name}“ löschen?\n\nVorrat, Einkaufsliste und Rezepte darin sind dann weg.`;
+    if (!(await askConfirm(text, 'Ganz löschen'))) return;
+    if (geteilt) {
+      try { await Sync.removeRemote(id, name); }
+      catch (e) { toast(esc('Löschen hat nicht geklappt: ' + e.message)); return; }
+    }
+    forgetHousehold(id); render();
+    toast(`„${esc(name)}“ gelöscht`);
   },
 
   // GitHub

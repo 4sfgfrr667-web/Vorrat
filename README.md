@@ -49,6 +49,10 @@ Das App-Repo muss öffentlich sein, weil GitHub Pages bei privaten Repos ein kos
 2. Auf ihrem Handy: ⚙️ → Sync über GitHub → Verbinden, mit deinem Benutzernamen, `vorrat-daten` und dem neuen Token.
 3. Danach fragt die App, welchen Haushalt ihr gemeinsam nutzen wollt. Später geht das jederzeit über ⚙️ → Haushalte → **Gemeinsamen Haushalt öffnen**.
 
+**Haushalt löschen** (⚙️ → Haushalte, gilt für den aktiven Haushalt):
+- *Von diesem Gerät entfernen:* nur auf diesem Handy weg. Im Repo und auf anderen Handys bleibt er, zurückholen über „Gemeinsamen Haushalt öffnen“.
+- *Ganz löschen:* Die Datei im Repo wird zur Lösch-Markierung. Andere Handys entfernen den Haushalt beim nächsten Öffnen von selbst (statt ihn wieder hochzuladen) und zeigen einen Hinweis. Im Commit-Verlauf des Repos bleibt der alte Stand erhalten.
+
 Gleicher Name heißt nicht gleicher Haushalt: Jedes neue Gerät legt einen eigenen „Zuhause“ an. Bei gleichen Namen zeigt die App die Kennung in Klammern. Am besten gebt ihr dem gemeinsamen Haushalt einen eindeutigen Namen.
 
 ## Eigene Rezepte: `rezepte.json`
