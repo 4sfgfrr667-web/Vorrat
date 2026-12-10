@@ -362,7 +362,12 @@ const Sync = {
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(await errText(res));
     const j = await res.json();
-    return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
+    if (j.content && j.encoding === 'base64') return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
+    // Dateien über 1 MB (viele Jahre Einkäufe) liefert GitHub ohne Inhalt: dann roh nachladen
+    const g = this.cfg;
+    const roh = await fetch(this.url(this.path(id)) + `?ref=${encodeURIComponent(g.branch || 'main')}&_=${now()}`, { cache: 'no-store', headers: { Authorization: `Bearer ${g.token}`, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' } });
+    if (!roh.ok) throw new Error(await errText(roh));
+    return { data: JSON.parse(await roh.text()), sha: j.sha };
   },
   async push(id, d, sha) {
     const body = { message: `${d.name}: Update ${new Date().toLocaleString('de-AT')}`, content: b64enc(JSON.stringify(d, null, 1)), branch: this.cfg.branch || 'main' };
@@ -375,11 +380,12 @@ const Sync = {
   async syncOne(id, attempt = 0) {
     const local = id === config.active ? data : (loadHH(id) || emptyData('Haushalt'));
     const remote = await this.pull(id);
+    if (!config.households.find(h => h.id === id)) return; // inzwischen auf diesem Gerät entfernt
     if (remote && remote.data && remote.data.removedAt) {
       // auf einem anderen Gerät ganz gelöscht: hier auch entfernen, nicht wieder hochladen
       const name = config.households.find(h => h.id === id)?.name || remote.data.name || id;
       forgetHousehold(id);
-      this.removedNames.push(name);
+      if (!this.removed[id]) this.removedNames.push(name);
       return;
     }
     const merged = remote ? mergeData(local, remote.data) : local;
@@ -1882,7 +1888,7 @@ async function fillRemoteHouseholds() {
       ? list.map(h => `<div class="set-row click" data-action="hh-adopt" data-id="${esc(h.id)}"><span>☁️</span><b class="grow">${hhLabel(h, alle)}</b><span class="btn small">Öffnen</span></div>`).join('')
       : '<div class="set-row"><span class="hint">Alle Haushalte aus dem Repo sind schon auf diesem Gerät.</span></div>';
   } catch (e) {
-    if (box()) box().innerHTML = `<div class="set-row"><span class="hint" style="color:var(--red)">${esc(e.message)}</span></div>`;
+    if (box()) box().innerHTML = `<div class="set-row"><span class="hint" style="color:var(--red)">${esc(e instanceof TypeError ? 'Keine Verbindung zu GitHub. Versuch es, wenn du online bist.' : e.message)}</span></div>`;
   }
 }
 
@@ -2381,7 +2387,7 @@ const actions = {
       toast(`Haushalt: ${esc(data.name)}`);
     } catch (e) {
       delete el.dataset.busy; el.style.opacity = '';
-      toast(esc(e.message));
+      toast(esc(e instanceof TypeError ? 'Keine Verbindung zu GitHub. Versuch es, wenn du online bist.' : e.message));
     }
   },
   'hh-new': async () => {
@@ -2407,7 +2413,7 @@ const actions = {
     if (!(await askConfirm(text, 'Ganz löschen'))) return;
     if (geteilt) {
       try { await Sync.removeRemote(id, name); }
-      catch (e) { toast(esc('Löschen hat nicht geklappt: ' + e.message)); return; }
+      catch (e) { toast(esc(e instanceof TypeError || !navigator.onLine ? 'Keine Verbindung zu GitHub. Ganz löschen geht nur online.' : 'Löschen hat nicht geklappt: ' + e.message)); return; }
     }
     forgetHousehold(id); render();
     toast(`„${esc(name)}“ gelöscht`);
