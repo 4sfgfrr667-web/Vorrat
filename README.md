@@ -21,7 +21,7 @@ Web-App für Vorrat, Haltbarkeit, Rezepte und Einkaufsliste. Läuft im Browser a
 ## Automatisch im Hintergrund
 - **Nachkaufen:** Stammartikel (Haushaltssachen, alles 2× Gekaufte oder mit „↻ Immer mindestens da“) landen von selbst auf der Liste, wenn sie aus sind (↻).
 - **Supermarkt-Reihenfolge:** Die Liste sortiert sich so, wie du beim Einkaufen abhakst.
-- **Gemeinsam einkaufen:** Während die Liste offen ist, wird alle paar Sekunden synchronisiert.
+- **Gemeinsam einkaufen:** Während die Liste offen ist, wird alle paar Sekunden synchronisiert. Hakt ihr beide dasselbe ab, bevor die Handys voneinander wissen, kommt auf beiden ein kurzer Hinweis.
 
 ## Einrichten (einmalig, ca. 10 Minuten)
 

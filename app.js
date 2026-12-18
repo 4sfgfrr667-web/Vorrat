@@ -12,6 +12,8 @@ const now = () => Date.now();
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s || '').trim().toLowerCase();
 const num = v => { let t = String(v ?? '').trim(); if (/\d\.\d{3},/.test(t)) t = t.replace(/\./g, ''); const n = parseFloat(t.replace(',', '.')); return isFinite(n) ? n : 0; };
+/** Menge aus einem Textfeld: „1.000“ bei g und ml ist tausend, nicht eins */
+const menge = (v, unit) => { const t = String(v ?? '').trim(); return /^(g|ml)$/.test(unit || '') && /^[1-9]\d{0,2}(\.\d{3})+$/.test(t) ? num(t.replace(/\./g, '')) : num(t); };
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -71,7 +73,7 @@ const CAT_GUESS = [
   ['cat-frisch', /milch|sahne|schlag|joghurt|quark|topfen|eier?\b|ei$|hefe|salat|rucola|sprossen|kräuter|petersilie|basilikum|schnittlauch|beeren|erdbeer/],
   ['cat-milch', /käse|gouda|feta|mozzarella|parmesan|butter|crème|creme|schmand|frischkäse|mascarpone|ricotta/],
   ['cat-fleisch', /fleisch|hack|huhn|hühner|hähnchen|pute|rind|schwein|speck|schinken|wurst|salami|fisch|lachs|thunfisch frisch|garnele|shrimp/],
-  ['cat-tk', /tiefkühl|tk[- ]|gefroren|eis\b|pommes|erbsen tk|spinat tk/],
+  ['cat-tk', /tiefkühl|tk[- ]|gefroren|(^|[^r])eis\b|wassereis|pommes|erbsen tk|spinat tk/],
   ['cat-konserve', /dose|bohnen|kidney|mais|kichererbsen|linsen dose|thunfisch|kokosmilch|passiert|tomatenmark|pelati|konserve|ananas/],
   ['cat-obst', /apfel|äpfel|banane|birne|orange|zitrone|limette|tomate|gurke|paprika|zwiebel|knoblauch|kartoffel|karotte|möhre|zucchini|aubergine|brokkoli|kohl|lauch|pilz|champignon|avocado|ingwer|spinat|obst|gemüse|trauben|mango|chili|clementin|mandarin|kiwi|zitrus|paradeis|wunderling|eissalat|eisberg|radieschen|kohlrabi|lauch|sellerie|melanzani|fenchel|beeren|pfirsich|nektarin|marille|zwetsch|kirsch|melone/],
   ['cat-brot', /brot|semmel|brötchen|toast|tortilla|wrap|baguette|croissant|kuchen|fladen|wecken|striezel|sandwich|biskuit|kipferl|weckerl|gebäck|krapfen|zopf/],
@@ -142,6 +144,14 @@ function emptyData(name) {
   return { version: 1, name, metaUpdatedAt: t, settings: { warnDays: 2 }, categories: DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: t })), products: [], pantry: [], recipes: [], shopping: [], purchases: [], waste: [], plan: [], deleted: {} };
 }
 
+/** Der Haushalt steht in den Einstellungen, seine Daten fehlen aber auf diesem Gerät: leerer Stand, der beim Sync gegen alles im Repo verliert */
+function ersatzStand(id) {
+  const d = emptyData(config.households.find(h => h.id === id)?.name || 'Haushalt');
+  d.metaUpdatedAt = 0; d.ersatz = true;
+  for (const c of d.categories) c.updatedAt = 0;
+  return d;
+}
+
 // ---------------------------------------------------------------- Speicher
 const COLLECTIONS = ['categories', 'products', 'pantry', 'recipes', 'shopping', 'purchases', 'waste', 'plan'];
 const CFG_KEY = 'vorrat.config';
@@ -185,7 +195,7 @@ function ensureHousehold() {
     saveConfig();
   }
   if (!config.households.find(h => h.id === config.active)) config.active = config.households[0].id;
-  data = loadHH(config.active) || ui.firstData || seedData();
+  data = loadHH(config.active) || ui.firstData || (Sync.configured() ? ersatzStand(config.active) : seedData());
   migrate(data);
   dedupeProducts(data);
 }
@@ -195,6 +205,7 @@ function migrate(d) {
   d.settings = d.settings || { warnDays: 2 };
   if (!d.categories.length) d.categories = DEFAULT_CATEGORIES.map(c => ({ ...c, updatedAt: now() }));
   sanitizeData(d);
+  artikelRetten(d);
   // Emoji-Felder dürfen nur ein paar Zeichen und kein HTML enthalten
   const cleanEmoji = e => String(e ?? '').replace(/[<>&"'`]/g, '').slice(0, 8);
   for (const c of d.categories) c.emoji = cleanEmoji(c.emoji) || '📦';
@@ -270,6 +281,16 @@ function applyRedirects(d) {
   for (const c of REF_COLS) for (const x of d[c] || []) x.productId = resolveId(d, x.productId);
   for (const r of d.recipes || []) for (const g of r.ingredients || []) g.productId = resolveId(d, g.productId);
 }
+/** Wer hat abgehakt? s.haken = { Gerät: Zeit }. Haben zwei Geräte denselben Eintrag abgehakt, bevor sie voneinander wussten,
+ *  bleiben beide Haken stehen. Haken von vor dem letzten Zurücknehmen (s.hakenAb) zählen nicht mehr. */
+function mergeHaken(win, lose) {
+  if (!win.checked || !lose.checked || (!win.haken && !lose.haken)) return win;
+  const ab = Math.max(win.hakenAb || 0, lose.hakenAb || 0), haken = {};
+  for (const h of [win.haken, lose.haken]) for (const [g, t] of Object.entries(h || {})) if (t > ab) haken[g] = Math.max(haken[g] || 0, t);
+  const r = { ...win, haken };
+  if (ab) r.hakenAb = ab;
+  return r;
+}
 function mergeData(a, b) {
   const out = { ...a };
   out.deleted = { ...(a.deleted || {}) };
@@ -279,18 +300,41 @@ function mergeData(a, b) {
   for (const col of COLLECTIONS) {
     const map = new Map();
     for (const r of a[col] || []) { const ex = map.get(r.id); if (!ex || newer(r, ex)) map.set(r.id, r); }
-    for (const r of b[col] || []) { const ex = map.get(r.id); if (!ex || newer(r, ex)) map.set(r.id, r); }
+    for (const r of b[col] || []) {
+      const ex = map.get(r.id);
+      if (!ex) { map.set(r.id, r); continue; }
+      let [win, lose] = newer(r, ex) ? [r, ex] : [ex, r];
+      if (win.platzhalter && !lose.platzhalter) win = { ...lose, updatedAt: win.updatedAt };   // echter Artikel schlägt Platzhalter
+      map.set(r.id, col === 'shopping' ? mergeHaken(win, lose) : win);
+    }
     out[col] = JSON.parse(JSON.stringify([...map.values()].filter(r => !(out.deleted[r.id] && out.deleted[r.id] >= (r.updatedAt || 0)))));
   }
   const am = a.metaUpdatedAt || 0, bm = b.metaUpdatedAt || 0;
   if (bm > am || (bm === am && stable([b.name, b.settings]) > stable([a.name, a.settings]))) { out.name = b.name; out.settings = b.settings; out.metaUpdatedAt = b.metaUpdatedAt; }
   applyRedirects(out);
+  artikelRetten(out, [...(a.products || []), ...(b.products || [])]);
   dedupeProducts(out);
   collapseAutoEntries(out);
   // alte Lösch-Markierungen (> 90 Tage) aufräumen
   const cutoff = now() - 90 * 86400000;
   for (const [k, v] of Object.entries(out.deleted)) if (v < cutoff) delete out.deleted[k];
   return out;
+}
+/** Artikel gelöscht, während ihn das andere Handy auf die Liste gesetzt hat: Artikel zurückholen. Kennt ihn niemand mehr, kommt ein Platzhalter,
+ *  sonst stürzt die App beim Abhaken oder Öffnen ab. Alles hängt nur von den Daten ab, damit jedes Gerät dasselbe tut. */
+function artikelRetten(d, bekannt = []) {
+  const da = new Set(d.products.map(p => p.id));
+  const fehlt = (id, unit, ersatz) => {
+    if (!id || da.has(id) || da.has(resolveId(d, id))) return;
+    let p = null;
+    for (const x of bekannt) if (x.id === id && (!p || (!!p.platzhalter === !!x.platzhalter ? newer(x, p) : p.platzhalter))) p = x;
+    if (!p && !ersatz) return;
+    p = p ? JSON.parse(JSON.stringify(p)) : { id, name: `Gelöschter Artikel (${id.slice(0, 4)})`, categoryId: 'cat-sonst', unit: unit || 'Stk', platzhalter: true };
+    p.updatedAt = Math.max(p.updatedAt || 0, (d.deleted?.[id] || 0) + 1);
+    d.products.push(p); da.add(id);
+  };
+  for (const x of [...(d.shopping || []), ...(d.pantry || [])].sort((x, y) => (x.id < y.id ? -1 : 1))) fehlt(x.productId, x.unit, true);
+  for (const r of d.recipes || []) for (const g of r.ingredients || []) fehlt(g.productId, g.unit, false);
 }
 /** Gleichnamige Artikel (z. B. auf zwei Geräten gleichzeitig angelegt) zu einem vereinen */
 function dedupeProducts(d) {
@@ -341,6 +385,8 @@ function canonical(d) {
 const b64enc = s => btoa(unescape(encodeURIComponent(s)));
 const b64dec = s => decodeURIComponent(escape(atob(s.replace(/\s/g, ''))));
 
+/** Bricht eine hängende Verbindung ab, sonst blockiert sie alle weiteren Abgleiche */
+const zeitlimit = (s = 20) => { const c = new AbortController(); setTimeout(() => c.abort(), s * 1000); return c.signal; };
 const Sync = {
   state: 'off', msg: '', timer: null, running: null, lastOk: null,
   get cfg() { return config.github || {}; },
@@ -351,7 +397,7 @@ const Sync = {
     const g = this.cfg;
     const u = this.url(path) + (method === 'GET' ? `?ref=${encodeURIComponent(g.branch || 'main')}&_=${now()}` : '');
     const res = await fetch(u, {
-      method, cache: 'no-store',
+      method, cache: 'no-store', signal: zeitlimit(method === 'GET' ? 20 : 40),
       headers: { Authorization: `Bearer ${g.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -365,7 +411,7 @@ const Sync = {
     if (j.content && j.encoding === 'base64') return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
     // Dateien über 1 MB (viele Jahre Einkäufe) liefert GitHub ohne Inhalt: dann roh nachladen
     const g = this.cfg;
-    const roh = await fetch(this.url(this.path(id)) + `?ref=${encodeURIComponent(g.branch || 'main')}&_=${now()}`, { cache: 'no-store', headers: { Authorization: `Bearer ${g.token}`, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' } });
+    const roh = await fetch(this.url(this.path(id)) + `?ref=${encodeURIComponent(g.branch || 'main')}&_=${now()}`, { cache: 'no-store', signal: zeitlimit(60), headers: { Authorization: `Bearer ${g.token}`, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' } });
     if (!roh.ok) throw new Error(await errText(roh));
     return { data: JSON.parse(await roh.text()), sha: j.sha };
   },
@@ -378,7 +424,7 @@ const Sync = {
     return (await res.json()).content.sha;
   },
   async syncOne(id, attempt = 0) {
-    const local = id === config.active ? data : (loadHH(id) || emptyData('Haushalt'));
+    const local = id === config.active ? data : (loadHH(id) || ersatzStand(id));
     const remote = await this.pull(id);
     if (!config.households.find(h => h.id === id)) return; // inzwischen auf diesem Gerät entfernt
     if (remote && remote.data && remote.data.removedAt) {
@@ -388,13 +434,15 @@ const Sync = {
       if (!this.removed[id]) this.removedNames.push(name);
       return;
     }
-    const merged = remote ? mergeData(local, remote.data) : local;
+    const merged = remote ? (local.ersatz ? mergeData(remote.data, local) : mergeData(local, remote.data)) : local;
+    if (remote) delete merged.ersatz;
     migrate(merged);
     if (id === config.active) {
       // Änderungen, die während des Ladens gemacht wurden, nicht verlieren
-      data = mergeData(data, merged);
+      data = data.ersatz ? mergeData(merged, data) : mergeData(data, merged);
+      delete data.ersatz;
       saveHH(id, data);
-    } else saveHH(id, merged);
+    } else { delete merged.ersatz; saveHH(id, merged); }
     const h = config.households.find(h => h.id === id); if (h) h.name = merged.name;
     const current = id === config.active ? data : merged;
     if (!remote || canonical(current) !== canonical(remote.data)) {
@@ -416,9 +464,10 @@ const Sync = {
         this.lastOk = new Date();
         this.set('ok');
         safeRender();
+        doppeltMelden();
       } catch (e) {
         console.error(e);
-        this.set('error', e.message);
+        this.set('error', e.name === 'AbortError' ? 'Das Netz ist gerade zu langsam. Der nächste Versuch startet von selbst.' : e.message);
       } finally {
         this.running = null;
         if (this.again) { this.again = false; this.schedule(300); }
@@ -587,15 +636,47 @@ function setOpened(item, opened) {
 }
 
 // ---------------------------------------------------------------- Einkaufswagen → Vorrat
-function buyIntoPantry(productId, qty, unit, price) {
+/** listId: Eintrag auf der Einkaufsliste. Daraus entstehen feste IDs, damit es nur einmal zählt, wenn beide Handys den Wagen einräumen. */
+function buyIntoPantry(productId, qty, unit, price, listId, date = today()) {
   const item = newPantryItem(productId, qty, unit);
-  const pu = { id: uid(), productId, qty, unit, price: price ?? null, date: today(), updatedAt: now() };
+  const pu = { id: uid(), productId, qty, unit, price: price ?? null, date, updatedAt: now() };
+  if (date !== today()) { item.addedAt = date; item.expiresAt = addDays(date, shelfDays(prod(productId))); }
+  if (listId) {
+    item.id = 'v-' + listId; pu.id = 'k-' + listId;
+    for (const [col, r] of [['pantry', item], ['purchases', pu]]) { r.updatedAt = Math.max(now(), (data.deleted[r.id] || 0) + 1); data[col] = data[col].filter(x => x.id !== r.id); }
+  }
   item.purchaseId = pu.id;
   data.pantry.push(item); data.purchases.push(pu);
   return item;
 }
+/** Zufällige Kennung dieses Geräts, nur um eigene Haken von denen des anderen Handys zu unterscheiden */
+function geraet() {
+  if (!config.geraet) { config.geraet = uid(); saveConfig(); }
+  return config.geraet;
+}
+/** Beim gemeinsamen Einkaufen denselben Eintrag auf zwei Handys abgehakt → einmal kurz Bescheid sagen */
+function doppeltMelden() {
+  if (document.visibilityState !== 'visible' || ui.lastUndo || ui.toastExtra) return;   // Rückgängig-Knopf nicht verdecken, kommt beim nächsten Abgleich
+  const ich = geraet(), alle = config.doppeltGemeldet || {}, alt = alle[config.active] || {}, neu = {}, namen = [];
+  for (const s of data.shopping) {
+    if (!s.checked || !s.haken || !s.haken[ich] || Object.keys(s.haken).length < 2) continue;
+    neu[s.id] = s.haken[ich];
+    if (alt[s.id] !== neu[s.id]) namen.push(`„${esc(prod(s.productId)?.name || 'Artikel')}“`);
+  }
+  if (JSON.stringify(alt) !== JSON.stringify(neu)) { config.doppeltGemeldet = { ...alle, [config.active]: neu }; saveConfig(); }
+  if (!namen.length) return;
+  if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+  toast(`${namen.length > 1 ? namen.slice(0, -1).join(', ') + ' und ' + namen[namen.length - 1] : namen[0]} habt ihr beide abgehakt. Doppelt im Wagen?`, null, null, 7000);
+}
 function cartToPantry(items) {
-  for (const s of items) { buyIntoPantry(s.productId, s.qty, s.unit, s.price); removeRec('shopping', s.id); }
+  for (const s of items) { buyIntoPantry(s.productId, s.qty, s.unit, s.price, s.id, s.checkedAt ? ymd(new Date(Math.min(s.checkedAt, now()))) : today()); removeRec('shopping', s.id); }
+}
+/** Vergessener Einkaufswagen (> 12 h) → von selbst in den Vorrat, mit dem Datum vom Abhaken */
+function wagenAufraeumen() {
+  const stale = data.shopping.filter(s => s.checked && !s.pantryItemId && now() - (s.checkedAt || 0) > 12 * 3600000);
+  if (!stale.length) return;
+  cartToPantry(stale);
+  saveHH(config.active, data); safeRender(); Sync.schedule();
 }
 
 // ---------------------------------------------------------------- Reste
@@ -810,11 +891,27 @@ function consumeRecipe(r, factor) {
       left -= take;
       const rest = round(avail - take, 3);
       if (rest <= 0.0001) removeRec('pantry', it.id);
-      else { it.qty = round(fromBase(toBase(rest, ing.unit), it.unit), 3); if (!it.opened && it.unit !== 'Stk') setOpened(it, true); it.updatedAt = now(); }
+      else {
+        it.qty = round(fromBase(toBase(rest, ing.unit), it.unit), 3); it.updatedAt = now();
+        if (it.opened || it.unit === 'Stk' || prod(it.productId)?.categoryId === 'cat-obst') continue;
+        // Dosen, Becher …: nur die angefangene ist offen, die vollen bleiben zu
+        const voll = COUNT_UNITS.includes(it.unit) ? Math.floor(it.qty + 1e-6) : 0, teil = round(it.qty - voll, 3);
+        if (voll && teil > 0) { it.qty = voll; const offen = { ...it, id: uid(), qty: teil }; setOpened(offen, true); data.pantry.push(offen); }
+        else if (!voll) setOpened(it, true);
+      }
     }
     if (left < ing.qty * factor) log.push(prod(ing.productId)?.name);
   }
   return log;
+}
+
+/** Menge ohne Angabe der Einheit. „1 g Butter“ kauft niemand: bei g und ml gilt die Packungsgröße, sonst der letzte Kauf, sonst „1 Pkg“ */
+function mengeOhneEinheit(p, qty) {
+  const n = qty || 1;
+  if (!/^(g|ml)$/.test(p.unit) || n >= 20) return [n, p.unit];
+  if (p.packQty > 0 && p.packUnit && compatible(p.packUnit, p.unit)) return [round(n * p.packQty, 3), p.packUnit];
+  const last = p.id && [...purchasesOf(p.id)].filter(x => !compatible(x.unit, p.unit) || toBase(x.qty, x.unit) >= 20).sort((a, b) => b.date.localeCompare(a.date))[0];
+  return last && !qty ? [last.qty, last.unit] : [n, 'Pkg'];
 }
 
 // Schnelleingabe: "2 l Milch", "Milch 2l", "3x Paprika"
@@ -822,15 +919,15 @@ function parseQuick(str) {
   let s = str.trim(), qty = null, unit = null;
   const u = Object.keys(UNIT_ALIASES).sort((a, b) => b.length - a.length).join('|');
   let m = s.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(?:x\\s*)?(${u})?\\.?\\s+(.+)$`, 'i'));
-  if (m) { qty = num(m[1]); unit = m[2] ? UNIT_ALIASES[m[2].toLowerCase()] : null; s = m[3]; }
+  if (m) { unit = m[2] ? UNIT_ALIASES[m[2].toLowerCase()] : null; qty = menge(m[1], unit); s = m[3]; }
   else {
     m = s.match(new RegExp(`^(.+?)\\s+(\\d+(?:[.,]\\d+)?)\\s*(${u})?\\.?$`, 'i'));
-    if (m) { s = m[1]; qty = num(m[2]); unit = m[3] ? UNIT_ALIASES[m[3].toLowerCase()] : null; }
+    if (m) { s = m[1]; unit = m[3] ? UNIT_ALIASES[m[3].toLowerCase()] : null; qty = menge(m[2], unit); }
   }
   // „2 x 500 g Mehl“ → 1000 g Mehl
   if (qty && !unit) {
     const inner = s.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${u})\\.?\\s+(.+)$`, 'i'));
-    if (inner) { qty = round(qty * num(inner[1]), 3); unit = UNIT_ALIASES[inner[2].toLowerCase()]; s = inner[3]; }
+    if (inner) { unit = UNIT_ALIASES[inner[2].toLowerCase()]; qty = round(qty * menge(inner[1], unit), 3); s = inner[3]; }
   }
   return { name: s.trim(), qty, unit };
 }
@@ -847,6 +944,8 @@ function render() {
   const focusId = ae && ae.id && $('#view').contains(ae) ? ae.id : null;
   const sel = focusId && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
 
+  const qi = $('#quick-input'); if (qi) ui.quickText = qi.value;   // Halbfertiges nicht verlieren
+
   $('#hh-name').textContent = data.name;
   document.body.classList.toggle('home', ui.tab === 'home');
   document.body.dataset.tab = ui.tab;
@@ -854,6 +953,7 @@ function render() {
   const views = { ausgaben: viewMoney, home: viewKitchen, vorrat: viewPantry, liste: viewList, rezepte: viewRecipes, schrank: viewCabinet, mehr: viewMore };
   if (!views[ui.tab]) ui.tab = 'home';
   try { $('#view').innerHTML = views[ui.tab](); } finally { _memo = null; }
+  if (ui.quickText && $('#quick-input')) $('#quick-input').value = ui.quickText;
 
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch (e) { } } }
   if (ui.tab === 'liste') updateQuickInfo();
@@ -1059,10 +1159,10 @@ function updateQuickInfo() {
   const p = prodByName(name);
   if (p) {
     const c = cat(p.categoryId), have = haveQty(p.id, unit || p.unit);
-    el.innerHTML = `${esc(c.emoji)} ${esc(c.name)} · <b>${fmtQty(qty || 1, unit || p.unit)}</b>${have.qty > 0 ? ` · <span class="muted">daheim: ${fmtQty(have.qty, unit || p.unit)}</span>` : ''}`;
+    el.innerHTML = `${esc(c.emoji)} ${esc(c.name)} · <b>${fmtQty(...(unit ? [qty || 1, unit] : mengeOhneEinheit(p, qty)))}</b>${have.qty > 0 ? ` · <span class="muted">daheim: ${fmtQty(have.qty, unit || p.unit)}</span>` : ''}`;
   } else {
     if (!ui.quickCat || ui.quickCatFor !== norm(name)) { ui.quickCat = guessCat(name); ui.quickCatFor = norm(name); }
-    el.innerHTML = `<div class="muted" style="margin-bottom:8px">Neu: <b style="color:var(--ink)">${esc(name)}</b> ${qty ? '· ' + fmtQty(qty, unit || guessUnit(name, ui.quickCat)) : ''} – Kategorie?</div>
+    el.innerHTML = `<div class="muted" style="margin-bottom:8px">Neu: <b style="color:var(--ink)">${esc(name)}</b> ${qty ? '· ' + fmtQty(...(unit ? [qty, unit] : mengeOhneEinheit({ unit: guessUnit(name, ui.quickCat) }, qty))) : ''} – Kategorie?</div>
       <div class="chips">${sortedCats().map(c => `<button type="button" class="chip ${c.id === ui.quickCat ? 'on' : ''}" data-action="quick-cat" data-id="${c.id}">${esc(c.emoji)} ${esc(c.name)}</button>`).join('')}</div>
       <div class="hint">Haltbarkeit danach: ${cat(ui.quickCat).shelfDays} Tage (änderbar unter Mehr → Artikel)</div>`;
   }
@@ -1254,7 +1354,7 @@ async function handleBarcode(code, ctx) {
     const f = $('.sheet form'); f.name.value = p.name; updatePantryAddForm(f);
     if (p.packQty) { f.qty.value = p.packQty; f.unit.value = p.packUnit; }
   } else {
-    const s = addToShopping(p.id, p.packQty && compatible(p.packUnit, p.unit) ? 1 : 1, p.unit);
+    const s = addToShopping(p.id, ...mengeOhneEinheit(p));
     commit(s, p);
     toast(`${esc(cat(p.categoryId).emoji)} ${esc(p.name)}`);
   }
@@ -1267,8 +1367,9 @@ function parseReceipt(text) {
   const P = '(-?\\d{1,4}[.,]\\d{2})';
   const PRICE = new RegExp(P + '\\s*(?:[A-H]|\\*|EUR|€)?(?:\\s+[^\\sA-Za-zÄÖÜäöüß0-9]{1,2}|\\s+[A-Z]{2}|\\s+\\d)?\\s*$', 'i');
   const PRICE_ONLY = new RegExp('^(?:[A-H]\\s+)?' + P + '\\s*(?:[A-H]|\\*)?$', 'i');
-  const SKIP = /^(zwischensumme|bar\b|bankomat|karte|kredit|maestro|visa|mastercard|debit|rückgeld|retour|gegeben|mwst|ust|netto|brutto|steuer|uid|atu\s?\d|filiale|kassa|kasse|bon\b|beleg|datum|uhrzeit|zeit\b|danke|tel\b|www|zahlung|betrag|anzahl|artikel\b|treuepunkte|ihr vorteil|sie sparen|kundenbeleg|trace|terminal|pos-info|as-|capt|contactless|vu-nr|nr\.)/i;
-  const DISCOUNT = /rabatt|aktion|nachlass|bonus|gutschein|minus|ersparnis|korrektur|preisred/i;
+  const SKIP = /^(zwischensumme|bar\b|bankomat|karte(?![a-zäöüß])|karten(?:zahlung|nr|nummer|typ|inhaber|beleg)|kredit|maestro|visa|mastercard|debit|rückgeld|retour|gegeben|mwst|ust(?![a-zäöüß])|netto|brutto|steuer|uid|atu\s?\d|filiale|kassa|kasse|bon\b|beleg|datum|uhrzeit|zeit\b|danke|tel\b|www|zahlung|betrag|anzahl|artikel\b|treuepunkte|ihr vorteil|sie sparen|kundenbeleg|trace|terminal|pos-info|as-|capt(?:ure|ured)?\b|contactless|vu-nr|nr\.)/i;
+  // Plus-Beträge nur bei eindeutigen Wörtern abziehen: „MinusL Milch“ und „Tomaten Aktion“ sind Artikel
+  const ABZUG = /rabatt|nachlass|bonus|gutschein|ersparnis|korrektur|preisred|^\W*(?:aktion|minus)[^a-zäöüß]*$/i;
   let lines = String(text).split('\n').map(l => l.replace(/[|]/g, ' ').replace(/(\d)\s+([.,])\s*(\d)/g, '$1$2$3').replace(/(\d[.,])\s+(\d)/g, '$1$2').replace(/(\d[.,]\d?)[Oo]/g, '$10').replace(/\s+/g, ' ').trim()).filter(Boolean);
   // Kopf überspringen, wenn „Datum“ vor der Summe steht (z. B. Billa)
   // Störzeichen am Zeilenanfang (Hintergrund/Rand im Foto) entfernen: kurze Großbuchstaben-/Zeichen-Fetzen
@@ -1285,7 +1386,7 @@ function parseReceipt(text) {
   const names = [], prices = []; // für Bons, bei denen Namen und Preise getrennt erkannt wurden
   const take = (name, price) => {
     if (/pfand|leergut/i.test(name)) { deposit += price; return; }
-    if (price < 0 || DISCOUNT.test(name)) { const prev = items[items.length - 1]; if (prev) prev.price = round(prev.price - Math.abs(price), 2); return; }
+    if (price < 0 || ABZUG.test(name)) { const prev = items[items.length - 1]; if (prev) prev.price = round(prev.price - Math.abs(price), 2); return; }
     const it = { text: name, qty: 1, price };
     flush(it);
     items.push(it);
@@ -1480,7 +1581,8 @@ function showReceipt({ items, total, deposit = 0 }) {
     if (p && !unit) {
       if (size && baseOf(size.unit) === baseOf(p.unit) && !COUNT_UNITS.includes(p.unit)) { qty = fromBase(toBase(size.qty * it.qty, size.unit), p.unit); unit = p.unit; }
       else if (cs && COUNT_UNITS.includes(cs.unit)) { unit = cs.unit; }
-      else unit = p.unit;
+      else if (cs) { qty = cs.qty; unit = cs.unit; }   // Bon nennt kein Gewicht: Menge aus dem Wagen
+      else [qty, unit] = mengeOhneEinheit(p, it.qty > 1 ? it.qty : null);
     }
     if (!p && !unit) { if (size) { qty = size.qty * it.qty; unit = size.unit; } else unit = 'Stk'; }
     if ((unit === 'ml' || unit === 'g') && qty >= 1000 && Math.abs(qty % 1000) < 1e-9) { qty /= 1000; unit = unit === 'ml' ? 'l' : 'kg'; }
@@ -1525,7 +1627,7 @@ function parseRecipeText(text) {
       let q = m[1].replace(',', '.');
       q = /\//.test(q) ? (([a, b]) => a / b)(q.split('/').map(Number)) : /[½¼¾⅓⅔]/.test(q) ? (parseFloat(q) || 0) + fr[q.replace(/[\d\s]/g, '')] : parseFloat(q);
       const u = (m[2] || '').toLowerCase().replace('.', '');
-      let unit = UNIT_ALIASES[u] || null, qty = q;
+      let unit = UNIT_ALIASES[u] || null, qty = unit && menge(m[1], unit) >= 1000 ? menge(m[1], unit) : q;
       if (/^(prise|prisen|msp)$/.test(u)) { unit = 'TL'; qty = 0; }
       if (/^tassen?$/.test(u)) { unit = 'g'; qty = q * 200; }
       const name = m[3].replace(/\(.*?\)/g, '').replace(/,.*$/, '').trim();
@@ -1671,10 +1773,10 @@ function sheetPantryEdit(id) {
         <div class="row"><div class="grow"><b>Angebrochen / geöffnet</b><div class="hint" id="open-hint">${i.opened ? `seit ${fmtDate(i.openedAt)} offen` : `danach noch ${openedDays(p)} Tage haltbar`}</div></div>
         <label class="switch"><input type="checkbox" name="opened" ${i.opened ? 'checked' : ''} data-change="toggle-open" data-id="${i.id}"><span></span></label></div>
       </div>
-      <div class="row" style="gap:8px"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(i.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', i.unit)}</label></div>
+      <div class="row" style="gap:8px"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${numStr(i.qty)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', i.unit)}</label></div>
       <label class="field"><span>Haltbar bis</span><input class="input" type="date" name="expiresAt" value="${i.expiresAt}"></label>
       <div class="chips" style="margin:-4px 0 14px">${[['+1 T.', 1], ['+3 T.', 3], ['+1 W.', 7], ['+1 M.', 30]].map(([l, n]) => `<button type="button" class="chip" data-action="exp-plus" data-n="${n}">${l}</button>`).join('')}</div>
-      ${(() => { const pu = i.purchaseId && purchaseById(i.purchaseId); const v = itemValue(i); return `<label class="field"><span>Preis für diese Menge (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" value="${pu?.price ? priceStr(pu.price) : ''}" placeholder="${v != null ? '≈ ' + priceStr(v) : 'z.B. 2,49'}"></label>`; })()}
+      ${(() => { const pu = i.purchaseId && purchaseById(i.purchaseId); const v = itemValue(i); return `<label class="field"><span>Preis für diese Menge (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" value="${pu?.price && v != null ? priceStr(v) : ''}" placeholder="${v != null ? '≈ ' + priceStr(v) : 'z.B. 2,49'}"></label>`; })()}
       <p class="hint">🛒 ${fmtDate(i.addedAt)} · ${dl < 0 ? `<b style="color:var(--red)">abgelaufen</b>` : `noch ${dl} T.`}</p>
       <div class="sheet-actions">
         <button type="submit" class="btn primary">Speichern</button>
@@ -1722,7 +1824,7 @@ function sheetListEdit(id) {
   openSheet(`
     <div class="sheet-head"><div class="emoji">${esc(cat(p.categoryId).emoji)}</div><h2>${esc(p.name)}</h2></div>
     <form data-form="list-save" data-id="${s.id}">
-      <div class="row"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${round(s.qty, 3)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', s.unit)}</label></div>
+      <div class="row"><label class="field grow"><span>Menge</span><input class="input" name="qty" inputmode="decimal" value="${numStr(s.qty)}"></label><label class="field" style="width:120px"><span>Einheit</span>${unitSelect('unit', s.unit)}</label></div>
       <label class="field"><span>Kategorie (für den Artikel)</span>${catSelect('categoryId', p.categoryId)}</label>
       ${(() => { const e = estPrice(s.productId, s.qty, s.unit); return `<label class="field"><span>Preis für diese Menge (${data.settings?.currency || '€'})</span><input class="input" name="price" inputmode="decimal" placeholder="${e != null ? '≈ ' + priceStr(e) : 'z.B. 2,49'}"></label>`; })()}
       <div class="sheet-actions"><button class="btn primary" type="submit">Speichern</button><button class="btn danger" type="button" data-action="list-delete" data-id="${s.id}">Entfernen</button></div>
@@ -2118,46 +2220,56 @@ const askText = (text, value = '') => dialog({ text, input: true, value, ok: 'Sp
 
 // ---------------------------------------------------------------- Toast
 let toastTimer;
-function toast(msg, undoFn, extra) {
+function toast(msg, undoFn, extra, ms) {
+  if (undoFn && undoFn.fertig) undoFn.fertig();
   const t = $('#toast');
   t.innerHTML = `<span>${msg}</span>${extra ? `<button data-action="toast-extra" class="tx">${extra.label}</button>` : ''}${undoFn ? '<button data-action="undo" class="tu" aria-label="Rückgängig" title="Rückgängig">↶</button>' : ''}`;
   ui.lastUndo = undoFn || null; ui.toastExtra = extra ? extra.fn : null;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.classList.remove('show'); ui.lastUndo = null; ui.toastExtra = null; }, extra ? 8000 : undoFn ? 5000 : 2600);
+  toastTimer = setTimeout(() => { t.classList.remove('show'); ui.lastUndo = null; ui.toastExtra = null; }, ms || (extra ? 8000 : undoFn ? 5000 : 2600));
 }
 function safeRender() {
   const ae = document.activeElement;
   if (ae && ae.matches('input, textarea, select') && ($('#view').contains(ae) || $('#sheet-root').contains(ae))) { ui.needsRender = true; return; }
   render();
 }
-document.addEventListener('focusout', () => { if (ui.needsRender) setTimeout(() => { if (ui.needsRender && !document.activeElement?.matches('input, textarea, select')) { ui.needsRender = false; render(); } }, 50); });
-/** Rückgängig: stellt den alten Stand als NEUE Änderung wieder her (frische Zeitstempel),
- *  damit es auch dann hält, wenn der Sync die Änderung schon an andere Geräte verteilt hat. */
+document.addEventListener('focusout', () => { if (ui.needsRender) setTimeout(() => { if (ui.needsRender && !document.activeElement?.matches('input, textarea, select')) { ui.needsRender = false; render(); } }, 250); });
+/** Rückgängig: nimmt nur zurück, was die eigene Aktion geändert hat. Was inzwischen vom anderen Handy kam, bleibt.
+ *  Alles wird als NEUE Änderung geschrieben (frische Zeitstempel), damit es auch hält, wenn der Sync die Aktion schon verteilt hat.
+ *  Der Stand nach der Aktion wird festgehalten, sobald der Toast mit dem Knopf erscheint (undo.fertig). */
 function snapshot() {
-  const snap = JSON.parse(JSON.stringify(data)), hh = config.active;
-  return () => {
+  const kopie = () => JSON.parse(JSON.stringify(Object.fromEntries([...COLLECTIONS, 'name', 'settings'].map(k => [k, data[k]]))));
+  const vor = kopie(), hh = config.active;
+  let nach = null;
+  const undo = () => {
     if (config.active !== hh) return;   // anderer Haushalt aktiv → nichts anfassen
+    undo.fertig();
     const t = now();
     for (const col of COLLECTIONS) {
-      const before = new Map((snap[col] || []).map(r => [r.id, r]));
+      const alt = new Map(vor[col].map(r => [r.id, r])), neu = new Map(nach[col].map(r => [r.id, r]));
       const out = [];
-      for (const a of data[col] || []) {
-        const r = before.get(a.id);
-        if (!r) { data.deleted[a.id] = Math.max(t, (a.updatedAt || 0) + 1); continue; }   // neu seit der Aktion → weg
-        before.delete(a.id);
-        if (stable(a) === stable(r)) { out.push(a); continue; }
-        out.push({ ...JSON.parse(JSON.stringify(r)), updatedAt: Math.max(t, (a.updatedAt || 0) + 1) });
+      for (const x of data[col]) {
+        const a = alt.get(x.id), n = neu.get(x.id);
+        if (!a && n) { data.deleted[x.id] = Math.max(t, (x.updatedAt || 0) + 1); continue; }   // durch die Aktion dazugekommen → weg
+        if (!a || !n || stable(a) === stable(n)) { out.push(x); continue; }   // nicht von der Aktion berührt
+        const r = { ...x };
+        for (const k of new Set([...Object.keys(a), ...Object.keys(n)])) if (stable(a[k]) !== stable(n[k])) { if (k in a) r[k] = a[k]; else delete r[k]; }
+        r.updatedAt = Math.max(t, (x.updatedAt || 0) + 1);
+        out.push(r);
       }
-      for (const r of before.values())   // seit der Aktion gelöscht → zurück
-        out.push({ ...JSON.parse(JSON.stringify(r)), updatedAt: Math.max(t, (data.deleted[r.id] || 0) + 1) });
+      const da = new Set(data[col].map(x => x.id));
+      for (const a of vor[col]) if (!neu.has(a.id) && !da.has(a.id))   // durch die Aktion gelöscht → zurück
+        out.push({ ...a, updatedAt: Math.max(t, (data.deleted[a.id] || 0) + 1) });
       data[col] = out;
     }
-    if (stable([snap.name, snap.settings]) !== stable([data.name, data.settings])) {
-      data.name = snap.name; data.settings = snap.settings; data.metaUpdatedAt = Math.max(t, (data.metaUpdatedAt || 0) + 1);
+    if (stable([vor.name, vor.settings]) !== stable([nach.name, nach.settings])) {
+      data.name = vor.name; data.settings = vor.settings; data.metaUpdatedAt = Math.max(t, (data.metaUpdatedAt || 0) + 1);
     }
     commit(); toast('Rückgängig gemacht');
   };
+  undo.fertig = () => { if (!nach && config.active === hh) nach = kopie(); };
+  return undo;
 }
 
 // ---------------------------------------------------------------- Aktionen
@@ -2259,11 +2371,11 @@ const actions = {
     const p = prod(s.productId);
     if (!s.checked) {
       learnCatOrder(p.categoryId);
-      s.checked = true; s.checkedAt = now();
+      s.checked = true; s.checkedAt = now(); s.haken = { [geraet()]: s.checkedAt };
       if (navigator.vibrate) navigator.vibrate(15);
       commit(s);
     } else {
-      s.checked = false; delete s.checkedAt;
+      s.checked = false; delete s.checkedAt; delete s.haken; s.hakenAb = now();
       commit(s);
     }
   },
@@ -2374,7 +2486,7 @@ const actions = {
   'hh-switch': el => {
     if (el.dataset.id === config.active) return closeSheet();
     config.active = el.dataset.id; saveConfig();
-    data = loadHH(config.active) || emptyData('Haushalt'); migrate(data);
+    data = loadHH(config.active) || (Sync.configured() ? ersatzStand(config.active) : emptyData('Haushalt')); migrate(data);
     closeSheet(); render(); Sync.schedule(100); importRecipeFile();
     toast(`Haushalt: ${esc(data.name)}`);
   },
@@ -2438,6 +2550,9 @@ const actions = {
         const d = JSON.parse(await inp.files[0].text());
         if (!d || typeof d !== 'object' || Array.isArray(d) || !Array.isArray(d.products)) throw new Error('kein Vorrat-Export');
         migrate(d);
+        // In der Sicherung noch da, hier inzwischen gelöscht: nachfragen, sonst bliebe es wegen der Lösch-Markierung still weg
+        const weg = COLLECTIONS.flatMap(c => d[c].filter(r => (data.deleted[r.id] || 0) >= (r.updatedAt || 0) && data.deleted[r.id] && !data.redirects?.[r.id] && !data[c].some(x => x.id === r.id)));
+        if (weg.length && await askConfirm(`In der Sicherung sind ${weg.length} Einträge, die hier gelöscht oder verbraucht wurden. Auch wiederherstellen?`, 'Wiederherstellen', 'Nur Neues')) for (const r of weg) r.updatedAt = data.deleted[r.id] + 1;
         const undo = snapshot();
         data = mergeData(data, d); commit(); toast('Importiert & zusammengeführt', undo);
       } catch (e) { toast('Datei konnte nicht gelesen werden'); }
@@ -2466,14 +2581,14 @@ const forms = {
       if (!f['on' + k].checked) return;
       const name = f['n' + k].value.trim(); if (!name) return;
       const existed = prodByName(name);
-      const unit = f['u' + k].value, qty = num(f['q' + k].value) || 1, price = priceVal(f['p' + k].value);
+      const unit = f['u' + k].value, qty = menge(f['q' + k].value, unit) || 1, price = priceVal(f['p' + k].value);
       const p = ensureProduct(name, existed ? null : f['c' + k].value, unit);
       if (!existed) { p.categoryId = f['c' + k].value; p.unit = unit; }
       if (r.src) { const key = letters(cleanReceiptName(r.src)); if (key && letters(p.name) !== key) { p.aliases = [...new Set([...(p.aliases || []), key])]; } }
       p.updatedAt = now();
-      buyIntoPantry(p.id, qty, unit, price);
-      if (r.cartId) removeRec('shopping', r.cartId);
-      else { const cs = data.shopping.find(s => s.checked && s.productId === p.id); if (cs) removeRec('shopping', cs.id); }
+      const listId = r.cartId || data.shopping.find(s => s.checked && s.productId === p.id)?.id;
+      buyIntoPantry(p.id, qty, unit, price, listId);
+      if (listId) removeRec('shopping', listId);
       n++;
     });
     closeSheet(); commit();
@@ -2485,7 +2600,7 @@ const forms = {
     if (!name) return;
     const existed = !!prodByName(name);
     const p = ensureProduct(name, existed ? null : ui.quickCat, unit);
-    const s = addToShopping(p.id, qty || 1, unit || p.unit);
+    const s = addToShopping(p.id, ...(unit ? [qty || 1, unit] : mengeOhneEinheit(p, qty)));
     inp.value = ''; ui.quickCat = null;
     commit(s, existed ? null : p);
     $('#quick-input')?.focus();
@@ -2493,14 +2608,20 @@ const forms = {
   },
   'pantry-save': f => {
     const i = data.pantry.find(x => x.id === f.dataset.id);
-    const q = num(f.qty.value);
+    const q = menge(f.qty.value, f.unit.value);
     if (q <= 0) { removeRec('pantry', i.id); closeSheet(); commit(); return; }
+    const kauf = i.purchaseId && purchaseById(i.purchaseId), ganz = !!kauf && compatible(kauf.unit, i.unit) && Math.abs(toBase(kauf.qty, kauf.unit) - toBase(i.qty, i.unit)) < 1e-6;
     i.qty = q; i.unit = f.unit.value;
     if (f.expiresAt.value) i.expiresAt = f.expiresAt.value;
-    const pr = priceVal(f.price.value);
+    const pr = f.price.value === f.price.defaultValue ? null : priceVal(f.price.value);   // nur wenn wirklich geändert
     if (pr != null) {
       const pu = i.purchaseId && purchaseById(i.purchaseId);
-      if (pu) { pu.price = pr; pu.updatedAt = now(); }
+      if (pu) {
+        // Preis gilt für die Menge hier; ist schon etwas verbraucht, auf den ganzen Kauf hochrechnen
+        if (ganz || !compatible(pu.unit, i.unit)) Object.assign(pu, { price: pr, qty: i.qty, unit: i.unit });
+        else pu.price = round(pr * toBase(pu.qty, pu.unit) / toBase(i.qty, i.unit), 2);
+        pu.updatedAt = now();
+      }
       setRefPrice(i.productId, pr, i.qty, i.unit);
     }
     closeSheet(); commit(i, prod(i.productId));
@@ -2510,7 +2631,7 @@ const forms = {
     const existed = prodByName(name);
     const p = ensureProduct(name, f.categoryId.value, f.unit.value);
     if (!existed) { p.categoryId = f.categoryId.value; p.unit = f.unit.value; }
-    const item = newPantryItem(p.id, num(f.qty.value) || 1, f.unit.value, f.expiresAt.value);
+    const item = newPantryItem(p.id, menge(f.qty.value, f.unit.value) || 1, f.unit.value, f.expiresAt.value);
     if (f.opened.checked) setOpened(item, true);
     data.pantry.push(item);
     closeSheet(); commit(item, existed ? null : p);
@@ -2518,7 +2639,7 @@ const forms = {
   },
   'list-save': f => {
     const s = data.shopping.find(x => x.id === f.dataset.id);
-    s.qty = num(f.qty.value) || 1; s.unit = f.unit.value;
+    s.qty = menge(f.qty.value, f.unit.value) || 1; s.unit = f.unit.value;
     const p = prod(s.productId);
     if (p.categoryId !== f.categoryId.value) { p.categoryId = f.categoryId.value; p.updatedAt = now(); }
     const pr = priceVal(f.price.value);
@@ -2526,7 +2647,7 @@ const forms = {
     closeSheet(); commit(s, p);
   },
   'recipe-save': f => {
-    const ings = $$('.ing-edit', f).map(row => ({ name: $('[name=iname]', row).value.trim(), qty: num($('[name=iqty]', row).value), unit: $('[name=iunit]', row).value })).filter(x => x.name);
+    const ings = $$('.ing-edit', f).map(row => ({ name: $('[name=iname]', row).value.trim(), qty: menge($('[name=iqty]', row).value, $('[name=iunit]', row).value), unit: $('[name=iunit]', row).value })).filter(x => x.name);
     const touched = [];
         let r = f.dataset.id ? data.recipes.find(x => x.id === f.dataset.id) : null;
     const ingredients = ings.map(x => {
@@ -2668,6 +2789,7 @@ const catByName = n => n && data.categories.find(c => norm(c.name) === norm(n))?
 async function importRecipeFile() {
   let list;
   try { const r = await fetch('rezepte.json', { cache: 'no-cache' }); if (!r.ok) return; list = await r.json(); } catch (e) { return; }
+  if (data.ersatz) return;   // erst den echten Stand aus dem Repo holen
   if (!Array.isArray(list)) list = list.rezepte || [];
   data.importedRecipes = data.importedRecipes || {};
   const touched = [];
@@ -2722,13 +2844,11 @@ function init() {
   // alte Version: abgehakte Einträge waren schon im Vorrat → nur aus der Liste nehmen
   const moved = data.shopping.filter(s => s.checked && s.pantryItemId);
   moved.forEach(s => removeRec('shopping', s.id));
-  // vergessener Einkaufswagen (> 12 h) → von selbst in den Vorrat
-  const stale = data.shopping.filter(s => s.checked && !s.pantryItemId && now() - (s.checkedAt || 0) > 12 * 3600000);
-  if (stale.length) cartToPantry(stale);
-  if (moved.length || stale.length) saveHH(config.active, data);
+  if (moved.length) saveHH(config.active, data);
   render();
   Sync.set(Sync.configured() ? 'ok' : 'off');
-  if (Sync.configured()) Sync.run(true);
+  // erst abgleichen: vielleicht hat das andere Handy den Wagen schon eingeräumt
+  (Sync.configured() ? Sync.run(true) : Promise.resolve()).then(wagenAufraeumen);
   notifyIfNeeded();
   importRecipeFile();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { render(); Sync.schedule(200); notifyIfNeeded(); } });

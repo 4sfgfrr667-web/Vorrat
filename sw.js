@@ -1,5 +1,5 @@
 // Service Worker: App offline verfügbar machen. Bei Änderungen VERSION erhöhen.
-const VERSION = 'vorrat-v28';
+const VERSION = 'vorrat-v29';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable.png', 'fonts/caveat-latin-500-normal.woff2', 'fonts/caveat-latin-700-normal.woff2', 'fonts/karla-latin-400-normal.woff2', 'fonts/karla-latin-500-normal.woff2', 'fonts/karla-latin-700-normal.woff2', 'fonts/courier-prime-latin-400-normal.woff2', 'fonts/courier-prime-latin-700-normal.woff2', 'rezepte.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(d => new Request(d, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 // Nur eigene alte Versionen löschen: Mausi liegt unter derselben Adresse und hat hier auch ihren Speicher.
