@@ -80,4 +80,4 @@ Rezepte kannst du natürlich auch direkt in der App anlegen (Herd → „+ Neu�
 Jeder Haushalt ist eine JSON-Datei im Daten-Repo. Die App speichert alles sofort lokal und synchronisiert etwa 1,5 Sekunden nach jeder Änderung, beim Öffnen und jede Minute. Wenn zwei Geräte gleichzeitig etwas ändern, werden die Änderungen pro Eintrag zusammengeführt (die neueste gewinnt). Jede Änderung erscheint als Commit, damit hast du automatisch einen Verlauf und ein Backup.
 
 ## Weiterentwickeln
-Es gibt kein Build-Tool, es sind nur `index.html`, `style.css` und `app.js`. Zum lokalen Testen: `python3 -m http.server`, dann http://localhost:8000 öffnen. Nach Änderungen in `sw.js` die `VERSION` erhöhen, damit Handys die neue Version laden.
+Es gibt kein Build-Tool, es sind nur `index.html`, `style.css` und `app.js`. Zum lokalen Testen: `python3 -m http.server`, dann http://localhost:8000 öffnen. Nach jeder Änderung an der App die `VERSION` in `sw.js` erhöhen, sonst kommt sie nicht auf den Handys an: Die App startet vom Gerät und lädt neue Versionen im Hintergrund (Ausnahme: `rezepte.json`).

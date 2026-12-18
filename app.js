@@ -2740,6 +2740,9 @@ function init() {
   const oldPlan = data.plan.filter(x => x.date < addDays(today(), -14)); oldPlan.forEach(x => removeRec('plan', x.id)); if (oldPlan.length) saveHH(config.active, data);
   // Änderungen aus einem anderen Tab übernehmen
   window.addEventListener('storage', e => { if (e.key === HH_KEY(config.active) && e.newValue) { data = JSON.parse(e.newValue); migrate(data); render(); } });
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    // auch beim Zurückkehren in die offene App nach einer neuen Version schauen
+    navigator.serviceWorker.register('sw.js').then(reg => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { }); })).catch(() => { });
+  }
 }
 init();
